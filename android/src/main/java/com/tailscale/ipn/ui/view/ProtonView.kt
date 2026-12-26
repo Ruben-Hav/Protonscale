@@ -36,6 +36,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.tailscale.ipn.R
+import com.tailscale.ipn.ui.components.Header
+import com.tailscale.ipn.ui.util.AndroidTVUtil.isAndroidTV
 import com.tailscale.ipn.ui.viewModel.ProtonViewModel
 
 /**
@@ -44,7 +46,7 @@ import com.tailscale.ipn.ui.viewModel.ProtonViewModel
  */
 @Composable
 fun ProtonView(
-    backToSettings: BackNavigation,
+    backToSettings: () -> Unit,
     onNavigateToCountries: () -> Unit,
     model: ProtonViewModel = viewModel()
 ) {
@@ -65,7 +67,7 @@ fun ProtonView(
     return
   }
 
-  Scaffold(topBar = { Header(R.string.proton_vpn, onBack = backToSettings) }) { innerPadding ->
+  Scaffold(topBar = { Header(R.string.proton_vpn, onBack = backToSettings, isTv = isAndroidTV()) }) { innerPadding ->
     Column(
         modifier =
             Modifier.padding(innerPadding).verticalScroll(rememberScrollState()).padding(16.dp)) {

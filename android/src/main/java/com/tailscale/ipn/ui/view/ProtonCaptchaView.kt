@@ -20,6 +20,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import com.tailscale.ipn.R
+import com.tailscale.ipn.ui.components.Header
+import com.tailscale.ipn.ui.util.AndroidTVUtil.isAndroidTV
 import org.json.JSONObject
 
 /**
@@ -30,7 +32,7 @@ import org.json.JSONObject
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun ProtonCaptchaView(url: String, onSolved: (String, String) -> Unit, onCancel: () -> Unit) {
-  Scaffold(topBar = { Header(R.string.proton_captcha_title, onBack = onCancel) }) { innerPadding ->
+  Scaffold(topBar = { Header(R.string.proton_captcha_title, onBack = onCancel, isTv = isAndroidTV()) }) { innerPadding ->
     AndroidView(
         modifier = Modifier.padding(innerPadding).fillMaxSize(),
         factory = { ctx ->

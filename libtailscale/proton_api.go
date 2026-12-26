@@ -51,9 +51,9 @@ const (
 
 const (
 	protonAPIBase = "https://vpn-api.proton.me"
-	// Match ProtonVPN/android-app's latest stable release (2026-10-22).
+	// Match ProtonVPN/android-app's latest stable release (2026-12-15).
 	// Keep both request headers on the same version to avoid API error 5003.
-	protonClientVersion = "5.20.98.0"
+	protonClientVersion = "5.22.38.0"
 	protonAppVersion    = "android-vpn@" + protonClientVersion
 	protonUserAgent     = "ProtonVPN/" + protonClientVersion + " (Android)"
 )

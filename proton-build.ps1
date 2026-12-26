@@ -23,7 +23,7 @@ param(
 $ErrorActionPreference = "Continue"
 
 # Must match DOCKER_IMAGE in the Makefile so we reuse the official build image.
-$Image   = "protonscale-android-build-20261030"
+$Image   = "protonscale-android-build-20261226"
 $Android = $PSScriptRoot                              # ...\tailscale-android-wireguard
 
 # Make sure Docker is up before we do anything slow.

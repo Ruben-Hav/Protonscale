@@ -21,6 +21,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.tailscale.ipn.R
+import com.tailscale.ipn.ui.components.Header
+import com.tailscale.ipn.ui.util.AndroidTVUtil.isAndroidTV
 import com.tailscale.ipn.ui.viewModel.ProtonViewModel
 
 /**
@@ -30,7 +32,7 @@ import com.tailscale.ipn.ui.viewModel.ProtonViewModel
 @Composable
 fun ProtonServerPickerView(
     countryCode: String,
-    backToCountries: BackNavigation,
+    backToCountries: () -> Unit,
     model: ProtonViewModel = viewModel()
 ) {
   val servers by model.servers.collectAsState()
@@ -38,7 +40,7 @@ fun ProtonServerPickerView(
 
   LaunchedEffect(countryCode) { model.loadServers(countryCode) }
 
-  Scaffold(topBar = { Header(R.string.proton_choose_server, onBack = backToCountries) }) {
+  Scaffold(topBar = { Header(R.string.proton_choose_server, onBack = backToCountries, isTv = isAndroidTV()) }) {
       innerPadding ->
     if (servers.isEmpty()) {
       Box(Modifier.padding(innerPadding).padding(24.dp).fillMaxWidth()) {

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -51,6 +52,18 @@ func TestProtonSocketProtectionBeforeActivation(t *testing.T) {
 	// Failed protection must release the bind so a subsequent retry can open it.
 	if _, _, err := inner.Open(0); err != nil {
 		t.Fatalf("failed protection leaked bind: %v", err)
+	}
+}
+
+func TestProtonSocketFDTreatsUnopenedFamilyAsAbsent(t *testing.T) {
+	if fd, err := protonSocketFD(func() (int, error) { return 7, nil }); fd != 7 || err != nil {
+		t.Fatalf("open socket = %d, %v", fd, err)
+	}
+	if fd, err := protonSocketFD(func() (int, error) { return -1, syscall.EINVAL }); fd != -1 || err != nil {
+		t.Fatalf("unopened family = %d, %v; want absent", fd, err)
+	}
+	if _, err := protonSocketFD(func() (int, error) { return -1, os.ErrClosed }); !errors.Is(err, os.ErrClosed) {
+		t.Fatalf("real socket error was hidden: %v", err)
 	}
 }
 

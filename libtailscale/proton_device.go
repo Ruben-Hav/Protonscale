@@ -9,6 +9,7 @@
 package libtailscale
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/tailscale/wireguard-go/conn"
@@ -42,6 +44,17 @@ func (b *protonProtectedBind) Open(port uint16) ([]conn.ReceiveFunc, uint16, err
 		fns[i] = watchMergedDatagrams(fn)
 	}
 	return fns, actualPort, nil
+}
+
+// protonSocketFD returns -1 for an address family that WireGuard did not open.
+// StdNetBind reports that as EINVAL (it used to dereference a nil socket). Any
+// other error means a socket exists that could not be protected, so it is fatal.
+func protonSocketFD(peek func() (int, error)) (int, error) {
+	fd, err := peek()
+	if errors.Is(err, syscall.EINVAL) {
+		return -1, nil
+	}
+	return fd, err
 }
 
 // protonMaxDatagram is the largest UDP payload on a standard 1500-byte link.
@@ -87,7 +100,9 @@ func newProtonDevice(mtu int, cfg protonConfig) (*protonDevice, error) {
 	// Device.Close also closes its TUN. Reusing that TUN for another device
 	// makes its reader immediately return os.ErrClosed and close the new device.
 	ptun := newProtonTUN(mtu)
-	bind := &protonProtectedBind{Bind: conn.NewStdNetBind(), protect: protectProtonBind}
+	// protectProtonBind can only reach the first socket of each address family,
+	// so never let WireGuard open more than one.
+	bind := &protonProtectedBind{Bind: conn.NewStdNetBind(conn.WithSockets(1)), protect: protectProtonBind}
 	logger := device.NewLogger(device.LogLevelError, "proton-wg: ")
 	dev := device.NewDevice(ptun, bind, logger)
 	// NOTE: upstream wireguard-go's DisableSomeRoamingForBrokenMobileSemantics()

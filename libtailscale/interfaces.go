@@ -58,10 +58,6 @@ type AppContext interface {
 	// interfaces.
 	GetInterfacesAsJson() (string, error)
 
-	// GetPlatformDNSConfig gets a string representation of the current DNS
-	// configuration.
-	GetPlatformDNSConfig() string
-
 	// GetUnderlyingNetworkInfo returns a stable network/address/route key and
 	// whether that non-VPN network has IPv4. Used for safe IPv6 fallback.
 	GetUnderlyingNetworkInfo() string

@@ -28,6 +28,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.tailscale.ipn.R
+import com.tailscale.ipn.ui.components.Header
+import com.tailscale.ipn.ui.util.AndroidTVUtil.isAndroidTV
 import com.tailscale.ipn.ui.viewModel.ProtonCountry
 import com.tailscale.ipn.ui.viewModel.ProtonViewModel
 import java.util.Locale
@@ -40,7 +42,7 @@ import java.util.Locale
  */
 @Composable
 fun ProtonCountryPickerView(
-    backToProton: BackNavigation,
+    backToProton: () -> Unit,
     onNavigateToServers: (String) -> Unit,
     model: ProtonViewModel = viewModel()
 ) {
@@ -61,7 +63,7 @@ fun ProtonCountryPickerView(
                 .thenBy { countryDisplayName(it.code) })
       }
 
-  Scaffold(topBar = { Header(R.string.proton_choose_country, onBack = backToProton) }) {
+  Scaffold(topBar = { Header(R.string.proton_choose_country, onBack = backToProton, isTv = isAndroidTV()) }) {
       innerPadding ->
     if (countries.isEmpty()) {
       Box(Modifier.padding(innerPadding).padding(24.dp).fillMaxWidth()) {

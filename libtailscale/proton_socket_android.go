@@ -41,18 +41,6 @@ func protectProtonBind(bind conn.Bind) error {
 	return nil
 }
 
-// The pinned StdNetBind dereferences a nil UDPConn for an unopened address
-// family. That family is absent; a real SyscallConn error remains fatal.
-func protonSocketFD(peek func() (int, error)) (fd int, err error) {
-	fd = -1
-	defer func() {
-		if recover() != nil {
-			fd = -1
-		}
-	}()
-	return peek()
-}
-
 // protectSocket asks the active VpnService to exclude fd from the TUN.
 func protectSocket(fd int) bool {
 	if vpnService == nil || vpnService.service == nil {

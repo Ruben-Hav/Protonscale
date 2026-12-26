@@ -3,8 +3,8 @@
 ## Protonscale fork
 
 This fork combines Tailscale and Proton VPN in a single Android VPN service.
-The current base is stable Tailscale Android 1.104.4, with Proton API compatibility
-version 5.20.98.0. Proton's shared Go library is pinned in `go.mod`.
+The current base is stable Tailscale Android 1.106.8, with Proton API compatibility
+version 5.22.38.0. Proton's shared Go library is pinned in `go.mod`.
 
 VPN Accelerator is enabled by default for account-based Proton connections.
 The switch on the Proton VPN screen saves the setting for the next connection;
@@ -216,6 +216,10 @@ For faster Kotlin-only iteration while avoiding the `gomobile bind` step:
 ```sh
 nix develop --command bash -lc 'cd android && ./gradlew ktfmtCheck compileDebugKotlin'
 ```
+
+  ## Integration tests
+    
+  In GitHub Actions, integration tests run automatically for pull requests that change relevant Android, Go, or build/test infrastructure code. They can also be triggered by adding the run-integration-test label to a pull request or manually through the Integration Test workflow. The UI smoke test runs as its own Smoke Test check on every pull request, and both checks also run three times a night on main.
 
 ## Building
 
