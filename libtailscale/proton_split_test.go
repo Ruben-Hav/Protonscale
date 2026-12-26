@@ -256,3 +256,23 @@ func TestDemuxRoute(t *testing.T) {
 		t.Fatalf("non-tailnet ready route = %v, want routeProton", r)
 	}
 }
+
+// Between two reconnect attempts there is no Proton device at all.
+func TestDemuxWithoutProtonDeviceDropsInternet(t *testing.T) {
+	ready := &atomic.Bool{}
+	d := newDemuxRouter(&realEndpoint{}, nil, buildTailnetTable(nil), ready)
+	d.agentAddr = netip.MustParseAddr("10.2.0.1")
+	packet := func(dst string, port byte) []byte {
+		p := make([]byte, 40)
+		p[0], p[9] = 0x45, 6
+		a := netip.MustParseAddr(dst).As4()
+		copy(p[16:20], a[:])
+		p[22], p[23] = 0xff, port // 65432 is the agent's port.
+		return p
+	}
+	for dst, want := range map[string]pxRoute{"1.1.1.1": routeDrop, "10.2.0.1": routeDrop, "100.100.100.100": routeTailscale} {
+		if got := d.route(packet(dst, 0x98)); got != want {
+			t.Errorf("%s is routed to %v, want %v", dst, got, want)
+		}
+	}
+}

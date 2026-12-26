@@ -81,6 +81,8 @@ type protonManager struct {
 	agentEvents      []protonAgentEvent // guarded by mu; drained on runBackend
 	agentGeneration  uint64             // backend loop only; retires pending Android waits
 	connectAttemptID uint64             // backend loop only; orders connect and stop actions
+	agentState       string             // backend loop only; last state of the current agent
+	reconnecting     bool               // backend loop only; report "Connecting", not each agent state
 
 	// Proton-assigned client tunnel addresses (from the .conf [Interface]
 	// Address), used to SNAT outbound traffic into the Proton tunnel.
@@ -168,6 +170,7 @@ type protonConnectParams struct {
 	serverPublicKeyBase64 string
 	endpoint              string // "ip:port"
 	certPEM               string // from POST /vpn/v1/certificate
+	certExpires           time.Time
 	agentHost             string // local-agent host inside the tunnel
 	agentCAsPEM           string // local-agent CA bundle
 	agentServerName       string // local-agent TLS server name
@@ -345,7 +348,13 @@ func (b *backend) protonConnect(p protonConnectParams) (err error) {
 			err = fmt.Errorf("proton: internal error: %v", r)
 		}
 		if started && (err != nil || p.attempt.ctx.Err() != nil) {
-			b.protonDisconnect()
+			if p.attempt.recovery {
+				// Stay fail-closed: the reconnect loop tries again, and a
+				// pending user action closes or replaces the connection.
+				protonMgr.teardownDevice()
+			} else {
+				b.protonDisconnect()
+			}
 		}
 	}()
 
@@ -399,6 +408,10 @@ func (b *backend) protonConnect(p protonConnectParams) (err error) {
 	b.cancelProtonReadyTimeout()
 	protonMgr.connectAttemptID = p.attempt.id
 	started = true
+	if !p.attempt.recovery {
+		b.resetProtonRecovery()
+	}
+	protonMgr.agentState = ""
 	protonMgr.ready.Store(false)
 	protonMgr.teardownDevice()
 	protonMgr.protonV4, protonMgr.protonV6, protonMgr.agentAddr = v4, v6, agentAddr
@@ -420,6 +433,7 @@ func (b *backend) protonConnect(p protonConnectParams) (err error) {
 	protonMgr.curServerLoad = p.serverLoad
 	protonMgr.curEntryIP = hostOnly(p.endpoint)
 	protonMgr.mu.Unlock()
+	b.protonInstalled(p)
 
 	// Re-run updateTUN to install the demux and capture the default route.
 	if err := b.refreshTUN(); err != nil {
@@ -482,6 +496,7 @@ func (m *protonManager) currentAgent() *protonAgent {
 }
 
 func (b *backend) protonDisconnect() {
+	b.resetProtonRecovery()
 	b.cancelProtonReadyTimeout()
 	b.cancelProtonDisconnect()
 	b.protonDisconnectPending = true
@@ -544,6 +559,9 @@ func (b *backend) refreshTUN() error {
 	if b.lastCfg == nil || vpnService.service == nil {
 		return nil
 	}
+	if b.applyTUN != nil {
+		return b.applyTUN()
+	}
 	return b.updateTUN(b.lastCfg, b.lastDNSCfg)
 }
 
@@ -578,6 +596,7 @@ func (b *backend) handshakeFinished(result protonHandshakeResult) {
 	}
 	log.Printf("proton: WireGuard handshake complete")
 	b.cancelProtonReadyTimeout()
+	b.protonConnectionReady()
 	m.notifyState("Connected")
 }
 
@@ -585,9 +604,12 @@ func (b *backend) handshakeFinished(result protonHandshakeResult) {
 // bounded. Repeated Connecting callbacks cannot extend the same deadline.
 const protonReadyTimeout = 30 * time.Second
 
+// Without a network the deadline would only measure how long that lasts, so it
+// starts when the network returns; see protonNetworkChanged.
 func (b *backend) startProtonReadyTimeout(dev *protonDevice) {
-	if b.protonReadyTimer == nil {
+	if b.protonReadyTimer == nil && !b.protonOffline() {
 		b.protonReadyDevice = dev
+		b.protonReadyStarted = b.protonRecovery.clock()
 		b.protonReadyTimer = time.NewTimer(protonReadyTimeout)
 	}
 }
@@ -596,7 +618,7 @@ func (b *backend) cancelProtonReadyTimeout() {
 	if b.protonReadyTimer != nil {
 		b.protonReadyTimer.Stop()
 	}
-	b.protonReadyTimer, b.protonReadyDevice = nil, nil
+	b.protonReadyTimer, b.protonReadyDevice, b.protonReadyStarted = nil, nil, time.Time{}
 }
 
 func (b *backend) protonReadyTimeoutChan() <-chan time.Time {
@@ -607,9 +629,17 @@ func (b *backend) protonReadyTimeoutChan() <-chan time.Time {
 }
 
 func (b *backend) protonReadinessTimedOut() {
-	dev := b.protonReadyDevice
+	dev, started := b.protonReadyDevice, b.protonReadyStarted
 	b.cancelProtonReadyTimeout()
 	if dev == nil || dev != protonMgr.currentDevice() || !protonMgr.enabled.Load() {
+		return
+	}
+	if b.protonRecovery.established && b.protonRecovery.sleptSince(started, protonReadyTimeout) {
+		b.startProtonReadyTimeout(dev)
+		b.checkProtonHealth()
+		return
+	}
+	if b.recoverProton("not ready within 30 seconds") {
 		return
 	}
 	b.protonDisconnect()
@@ -662,6 +692,7 @@ func (m *protonManager) handleAgentEvents(waitForNetwork func()) {
 				continue
 			}
 			m.agentGeneration++
+			m.agentState = event.state
 			m.ready.Store(event.state == agent.Constants().StateConnected)
 			if m.ready.Load() && waitForNetwork != nil {
 				generation := m.agentGeneration
@@ -672,6 +703,8 @@ func (m *protonManager) handleAgentEvents(waitForNetwork func()) {
 					waitForNetwork()
 					m.enqueueAgentEvent(protonAgentEvent{dev: event.dev, state: event.state, networkReady: true, generation: generation})
 				}()
+			} else if m.reconnecting && !m.ready.Load() {
+				m.notifyState("Connecting")
 			} else {
 				m.notifyState(event.state)
 			}

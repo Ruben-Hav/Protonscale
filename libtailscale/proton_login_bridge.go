@@ -15,6 +15,7 @@ import (
 	"log"
 	"math"
 	"sort"
+	"time"
 )
 
 var protonAPIClient = newProtonAPI()
@@ -395,6 +396,7 @@ func connectToLogical(attempt *protonConnectAttempt, ls *logicalServer, dom *con
 			serverPublicKeyBase64: dom.X25519PublicKey,
 			endpoint:              fmt.Sprintf("%s:%d", entryIP, dom.port()),
 			certPEM:               cert.Certificate,
+			certExpires:           time.Unix(cert.ExpirationTime, 0),
 			clientAddresses:       protonClientAddresses(ls.Features),
 			logicalID:             ls.ID,
 			country:               ls.ExitCountry,

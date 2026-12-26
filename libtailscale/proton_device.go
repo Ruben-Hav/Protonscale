@@ -91,9 +91,10 @@ type protonConfig struct {
 // protonDevice owns the ProtonVPN wireguard-go device and its TUN. The TUN
 // survives Android VpnService reconfigures, but never a WireGuard device close.
 type protonDevice struct {
-	mu  sync.Mutex
-	tun *protonTUN
-	dev *device.Device
+	mu   sync.Mutex
+	tun  *protonTUN
+	dev  *device.Device
+	peer device.NoisePublicKey // the Proton server
 }
 
 func newProtonDevice(mtu int, cfg protonConfig) (*protonDevice, error) {
@@ -110,6 +111,10 @@ func newProtonDevice(mtu int, cfg protonConfig) (*protonDevice, error) {
 	// roaming. We rely on persistent_keepalive + Rebind() on network changes.
 
 	p := &protonDevice{tun: ptun, dev: dev}
+	if err := p.peer.FromHex(cfg.serverPubHex); err != nil {
+		dev.Close()
+		return nil, fmt.Errorf("proton: server key: %w", err)
+	}
 	if err := p.configure(cfg); err != nil {
 		dev.Close()
 		return nil, err
@@ -152,6 +157,59 @@ func (p *protonDevice) Rebind() {
 	}
 }
 
+// Refresh reopens the UDP socket and negotiates a new session right away. After
+// sleep, WireGuard would otherwise keep using a session that the server already
+// dropped, and only notice about 15 seconds after the first unanswered packet.
+func (p *protonDevice) Refresh() {
+	p.Rebind()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.dev == nil {
+		return
+	}
+	peer, ok := p.dev.LookupActivePeer(p.peer)
+	if !ok {
+		return
+	}
+	peer.ExpireCurrentKeypairs()
+	if err := peer.SendHandshakeInitiation(false); err != nil {
+		log.Printf("proton: renegotiate: %v", err) // WireGuard retries by itself.
+	}
+}
+
+// lastHandshake returns the wall-clock time of the last completed handshake, or
+// the zero time if there was none.
+func (p *protonDevice) lastHandshake() time.Time {
+	t, _ := p.readHandshake()
+	return t
+}
+
+func (p *protonDevice) readHandshake() (time.Time, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.dev == nil {
+		return time.Time{}, os.ErrClosed
+	}
+	state, err := p.dev.IpcGet()
+	if err != nil {
+		return time.Time{}, fmt.Errorf("proton: read handshake status: %w", err)
+	}
+	// The IPC response contains private keys; only inspect the timestamp and
+	// never include the response in logs or errors.
+	var sec, nsec int64
+	for line := range strings.SplitSeq(state, "\n") {
+		if value, ok := strings.CutPrefix(line, "last_handshake_time_sec="); ok {
+			sec, _ = strconv.ParseInt(value, 10, 64)
+		} else if value, ok := strings.CutPrefix(line, "last_handshake_time_nsec="); ok {
+			nsec, _ = strconv.ParseInt(value, 10, 64)
+		}
+	}
+	if sec <= 0 {
+		return time.Time{}, nil
+	}
+	return time.Unix(sec, nsec), nil
+}
+
 func (p *protonDevice) Close() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -169,24 +227,12 @@ func (p *protonDevice) waitForHandshake(timeout time.Duration) error {
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		p.mu.Lock()
-		if p.dev == nil {
-			p.mu.Unlock()
-			return os.ErrClosed
-		}
-		state, err := p.dev.IpcGet()
-		p.mu.Unlock()
+		last, err := p.readHandshake()
 		if err != nil {
-			return fmt.Errorf("proton: read handshake status: %w", err)
+			return err
 		}
-		// The IPC response contains private keys; only inspect the timestamp and
-		// never include the response in logs or errors.
-		for line := range strings.SplitSeq(state, "\n") {
-			if value, ok := strings.CutPrefix(line, "last_handshake_time_sec="); ok {
-				if seconds, err := strconv.ParseInt(value, 10, 64); err == nil && seconds > 0 {
-					return nil
-				}
-			}
+		if !last.IsZero() {
+			return nil
 		}
 		select {
 		case <-p.tun.closeCh:

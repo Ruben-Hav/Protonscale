@@ -3,12 +3,17 @@
 package com.tailscale.ipn
 
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.Network
 import android.net.VpnService
 import android.os.Build
+import android.os.PowerManager
 import android.system.OsConstants
+import androidx.core.content.ContextCompat
 import com.tailscale.ipn.mdm.MDMSettings
 import com.tailscale.ipn.ui.model.Ipn
 import com.tailscale.ipn.ui.notifier.Notifier
@@ -27,6 +32,18 @@ open class IPNService : VpnService(), libtailscale.IPNService {
   val scope = CoroutineScope(Dispatchers.IO)
   private var closed = false
 
+  // Timers in the Go backend stop while the phone sleeps, so it can't tell by itself that the
+  // Proton session expired in the meantime. This only queues a check and never blocks.
+  private val wakeReceiver =
+      object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+          val entersDoze =
+              intent.action == PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED &&
+                  context.getSystemService(PowerManager::class.java)?.isDeviceIdleMode == true
+          if (!entersDoze) Libtailscale.protonDeviceWoke()
+        }
+      }
+
   override fun id(): String {
     return randomID
   }
@@ -43,6 +60,15 @@ open class IPNService : VpnService(), libtailscale.IPNService {
     NetworkChangeCallback.setUnderlyingNetworkListener { network ->
       updateUnderlyingNetwork(network)
     }
+
+    val wakeEvents = IntentFilter(Intent.ACTION_SCREEN_ON)
+    wakeEvents.addAction(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED)
+    ContextCompat.registerReceiver(
+        this,
+        wakeReceiver,
+        wakeEvents,
+        ContextCompat.RECEIVER_NOT_EXPORTED,
+    )
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int =
@@ -114,6 +140,7 @@ open class IPNService : VpnService(), libtailscale.IPNService {
   }
 
   override fun onDestroy() {
+    unregisterReceiver(wakeReceiver)
     NetworkChangeCallback.setUnderlyingNetworkListener(null)
     close()
     updateVpnStatus(false)

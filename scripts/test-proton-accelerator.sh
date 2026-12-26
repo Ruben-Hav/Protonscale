@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run the certificate request and preference regressions in an Android VM/device.
+# Run the certificate, preference and connection recovery regressions in an Android VM/device.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -32,4 +32,4 @@ CC="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/${triple}26-clang" \
     -o "$out_dir/accelerator.test" ./libtailscale
 "$adb_bin" -s "$ANDROID_SERIAL" push "$out_dir/accelerator.test" "$remote"
 "$adb_bin" -s "$ANDROID_SERIAL" shell chmod 755 "$remote"
-"$adb_bin" -s "$ANDROID_SERIAL" shell "$remote -test.run='TestProton(Accelerator|LogicalsAPI|Agent|Connection|Attempts)' -test.v=true"
+"$adb_bin" -s "$ANDROID_SERIAL" shell "$remote -test.run='TestProton(Accelerator|LogicalsAPI|Agent|Connection|Attempts|Recovery)' -test.v=true"

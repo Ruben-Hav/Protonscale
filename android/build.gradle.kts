@@ -23,7 +23,7 @@ android {
     minSdk = 26
     targetSdk = providers.gradleProperty("androidApiLevel").get().toInt()
 
-    versionCode = 625
+    versionCode = 626
     versionName = getVersionProperty("VERSION_LONG")
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

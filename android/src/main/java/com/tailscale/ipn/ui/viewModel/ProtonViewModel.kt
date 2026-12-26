@@ -321,7 +321,7 @@ object ProtonBridge : ProtonStatusReceiver {
 
   // --- libtailscale.ProtonStatusReceiver (called from Go) ---
   override fun onProtonState(state: String) {
-    if (_state.value == "Disconnecting" && state == "Disconnected") {
+    if (state == "Connected" || (_state.value == "Disconnecting" && state == "Disconnected")) {
       _error.value = null
     }
     _state.value = state

@@ -116,12 +116,15 @@ type backend struct {
 	protonDisconnectTimer    *time.Timer
 	protonReadyTimer         *time.Timer
 	protonReadyDevice        *protonDevice
+	protonReadyStarted       time.Time
+	protonRecovery           protonRecovery
 	protonUnderlayGeneration uint64
 	protonUnderlayCancel     context.CancelFunc
 	protonUnderlayTimer      *time.Timer
 	protonUnderlayKey        string
 	protonUnderlayStarted    bool
 	protonUnderlayApplied    bool
+	applyTUN                 func() error // nil uses updateTUN; tests without a VpnService only
 
 	logIDPublic logid.PublicID
 	logger      *logtail.Logger
@@ -379,16 +382,17 @@ func (a *App) runBackend(ctx context.Context, hardwareAttestation bool) error {
 		case result := <-onProtonHandshake:
 			b.handshakeFinished(result)
 		case <-onProtonAgent:
-			protonMgr.handleAgentEvents(func() {
-				if !b.appCtx.WaitForVPNNetworkReady(500) {
-					log.Printf("proton: Android VPN validation wait timed out; using authenticated agent readiness")
-				}
-			})
-			if protonMgr.ready.Load() {
-				b.cancelProtonReadyTimeout()
-			} else if dev := protonMgr.currentDevice(); dev != nil {
-				b.startProtonReadyTimeout(dev)
-			}
+			b.handleProtonAgentEvents()
+		case <-onProtonRecheck:
+			b.recheckProton(false)
+		case result := <-onProtonReconnect:
+			b.protonReconnectFinished(result)
+		case <-protonTimerChan(b.protonRecovery.retryTimer):
+			b.startProtonReconnect()
+		case <-protonTimerChan(b.protonRecovery.healthTimer):
+			b.protonHealthTick()
+		case <-protonTimerChan(b.protonRecovery.refreshTimer):
+			b.protonRefreshTimedOut()
 		case r := <-onProtonReceiver:
 			protonMgr.mu.Lock()
 			protonMgr.receiver = r

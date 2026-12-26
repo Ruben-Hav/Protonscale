@@ -63,7 +63,8 @@ func (b *backend) startProtonUnderlayProbe(force bool) {
 	if err := json.Unmarshal([]byte(b.appCtx.GetUnderlyingNetworkInfo()), &info); err != nil {
 		return
 	}
-	if !b.protonUnderlayStarted || info.Key != b.protonUnderlayKey {
+	changed := !b.protonUnderlayStarted || info.Key != b.protonUnderlayKey
+	if changed {
 		available := info.Key != ""
 		if dev := protonMgr.currentDevice(); dev != nil && available {
 			dev.Rebind()
@@ -78,6 +79,9 @@ func (b *backend) startProtonUnderlayProbe(force bool) {
 	b.cancelProtonUnderlayProbe()
 	b.protonUnderlayStarted = true
 	b.protonUnderlayKey = info.Key
+	if changed {
+		b.protonNetworkChanged(info.Key != "")
+	}
 	generation := b.protonUnderlayGeneration
 	if !info.IPv4 {
 		b.protonUnderlayFinished(protonUnderlayResult{generation: generation, key: info.Key})

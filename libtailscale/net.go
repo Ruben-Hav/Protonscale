@@ -298,7 +298,7 @@ func (b *backend) updateTUN(rcfg *router.Config, dcfg *dns.OSConfig) (err error)
 	}
 	b.logger.Logf("updateTUN: created TUN device")
 
-	if (protonOn && protonMgr.tun != nil) || (rejectUnderlayIPv6 && rejectIPv6From.IsValid()) {
+	if protonOn || (rejectUnderlayIPv6 && rejectIPv6From.IsValid()) {
 		// ProtonVPN split tunnel: interpose the demux between the real Android
 		// TUN and Tailscale's engine. Tailscale (via multiTUN) drives the
 		// demux, which returns only tailnet packets and diverts the rest to the
@@ -307,7 +307,11 @@ func (b *backend) updateTUN(rcfg *router.Config, dcfg *dns.OSConfig) (err error)
 		ep := &realEndpoint{real: tunDev}
 		demux := newDemuxRouter(ep, protonMgr.tun, protonMgr.tailnetTable.Load(), &protonMgr.ready)
 		if protonOn {
-			protonMgr.tun.setWriter(ep)
+			// Between two reconnect attempts there can be no Proton device. The
+			// demux then drops everything that is not for the tailnet.
+			if protonMgr.tun != nil {
+				protonMgr.tun.setWriter(ep)
+			}
 			demux.agentAddr = protonMgr.agentAddr
 		} else {
 			demux.rejectIPv6From = rejectIPv6From
@@ -364,6 +368,7 @@ func closeFileDescriptor() error {
 // CloseVPN closes any active TUN devices.
 func (b *backend) CloseTUNs() {
 	protonConnections.stop()
+	b.resetProtonRecovery()
 	b.cancelProtonReadyTimeout()
 	protonMgr.enabled.Store(false)
 	protonMgr.ready.Store(false)

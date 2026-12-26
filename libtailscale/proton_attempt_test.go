@@ -45,3 +45,29 @@ func TestProtonAttemptsConcurrentCancellation(t *testing.T) {
 		t.Fatal("latest connection survived stop")
 	}
 }
+
+func TestProtonAttemptsRecoveryYieldsToUser(t *testing.T) {
+	c := &protonConnectionControl{}
+	user := c.begin()
+	if c.beginRecovery(user.id) != nil {
+		t.Fatal("recovery started while the user was still connecting")
+	}
+	c.finish(user)
+	recovery := c.beginRecovery(user.id)
+	if recovery == nil || !recovery.recovery || c.shouldStop(recovery.id) {
+		t.Fatal("recovery did not start for a finished connection")
+	}
+	next := c.begin()
+	if recovery.ctx.Err() == nil {
+		t.Fatal("a connect action did not cancel the recovery")
+	}
+	c.finish(recovery) // Late, and must not release the user's attempt.
+	if c.beginRecovery(user.id) != nil {
+		t.Fatal("a finished recovery released the user's attempt")
+	}
+	c.finish(next)
+	c.stop()
+	if c.beginRecovery(next.id) != nil {
+		t.Fatal("recovery revived a connection that is being stopped")
+	}
+}

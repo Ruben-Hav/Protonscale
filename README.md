@@ -20,6 +20,18 @@ The reserved control host/port is `10.2.0.1:65432`; other application ports stil
 follow overlapping tailnet subnet routes. Retired-agent callbacks cannot change
 a replacement connection or bypass disconnect route restoration.
 
+An established account connection that stops working is replaced automatically
+(`libtailscale/proton_recovery.go`): with a new key and certificate, on another
+machine in the same country, retrying after 2 seconds up to 5 minutes until it
+works or the user disconnects. Non-tailnet traffic stays blocked meanwhile. This
+starts when the agent is not ready for 30 seconds, gives up, or the server does
+not answer. Screen-on, leaving Doze and a 30-second timer check the age of the
+WireGuard session, because WireGuard's own timers stop while the phone sleeps;
+a stale session is renegotiated at once. Deadlines pause without a network, and
+certificates are renewed 5 minutes before they expire. A first connection that
+never worked, an imported configuration and a logged-out account are not
+replaced. Any connect or disconnect action overrides the recovery.
+
 Country lists, server lists and connection selection share an immutable,
 account-scoped server snapshot for up to five minutes. Concurrent misses share
 one request; expired data and failed refreshes are not silently reused.

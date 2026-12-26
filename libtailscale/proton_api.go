@@ -322,6 +322,11 @@ func newProtonAPI() *protonAPI {
 			Transport: &http.Transport{
 				DialContext:       dialContext,
 				ForceAttemptHTTP2: true,
+				// A connection from before the phone slept looks usable but is
+				// dead. Don't keep idle ones, and notice a dead one in seconds
+				// rather than after the full request timeout.
+				IdleConnTimeout: time.Minute,
+				HTTP2:           &http.HTTP2Config{SendPingTimeout: 8 * time.Second, PingTimeout: 5 * time.Second},
 			},
 		},
 	}

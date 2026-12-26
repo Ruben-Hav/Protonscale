@@ -200,3 +200,64 @@ func TestProtonHandshakeCancelledOnClose(t *testing.T) {
 		t.Fatal("closing the device did not cancel handshake verification")
 	}
 }
+
+// A server drops the session while the phone sleeps. WireGuard on the phone does
+// not know, because its clock stood still, and keeps using the old keys.
+func TestProtonDeviceRefreshAfterForgottenSession(t *testing.T) {
+	clientPrivate, clientPublic := protonTestKey(t)
+	serverPrivate, serverPublic := protonTestKey(t)
+	server := protonTestDevice(t, protonConfig{privateKeyHex: serverPrivate, serverPubHex: clientPublic, endpoint: "127.0.0.1:9"})
+	port := func(p *protonDevice) string {
+		state, err := p.dev.IpcGet()
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, rest, _ := strings.Cut(state, "listen_port=")
+		value, _, _ := strings.Cut(rest, "\n")
+		return value
+	}
+	client := protonTestDevice(t, protonConfig{privateKeyHex: clientPrivate, serverPubHex: serverPublic, endpoint: "127.0.0.1:" + port(server)})
+	forget := func() {
+		if err := server.dev.IpcSet("public_key=" + clientPublic + "\nremove=true\npublic_key=" + clientPublic +
+			"\nallowed_ip=0.0.0.0/0\nendpoint=127.0.0.1:" + port(client) + "\n"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	renegotiated := func(before time.Time, limit time.Duration) bool {
+		for deadline := time.Now().Add(limit); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			if client.lastHandshake().After(before) {
+				return true
+			}
+		}
+		return false
+	}
+	forget()
+	// The client also started a handshake when it was created, and a server
+	// ignores a second one within 50 ms.
+	time.Sleep(100 * time.Millisecond)
+	first := client.lastHandshake() // Zero, unless that first one got through.
+	client.Refresh()
+	if !renegotiated(first, 3*time.Second) {
+		t.Fatal("no first handshake")
+	}
+	for range 3 {
+		before := client.lastHandshake()
+		forget()
+		peer, _ := client.dev.LookupActivePeer(client.peer)
+		peer.SendKeepalive()
+		if renegotiated(before, time.Second) {
+			t.Fatal("WireGuard noticed by itself; this test no longer covers the problem")
+		}
+		start := time.Now()
+		client.Refresh()
+		if !renegotiated(before, 2*time.Second) {
+			t.Fatal("Refresh did not negotiate a new session")
+		}
+		t.Logf("renegotiated in %v", time.Since(start))
+	}
+	client.Close()
+	client.Refresh() // Must be harmless on a closed device.
+	if !client.lastHandshake().IsZero() {
+		t.Fatal("closed device still reports a handshake")
+	}
+}
