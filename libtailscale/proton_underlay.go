@@ -63,6 +63,15 @@ func (b *backend) startProtonUnderlayProbe(force bool) {
 	if err := json.Unmarshal([]byte(b.appCtx.GetUnderlyingNetworkInfo()), &info); err != nil {
 		return
 	}
+	if !b.protonUnderlayStarted || info.Key != b.protonUnderlayKey {
+		available := info.Key != ""
+		if dev := protonMgr.currentDevice(); dev != nil && available {
+			dev.Rebind()
+		}
+		if ag := protonMgr.currentAgent(); ag != nil {
+			ag.SetConnectivity(available)
+		}
+	}
 	if b.protonUnderlayStarted && !force && info.Key == b.protonUnderlayKey {
 		return
 	}

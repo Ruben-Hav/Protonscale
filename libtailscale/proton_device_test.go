@@ -13,10 +13,63 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tailscale/wireguard-go/conn"
 	"github.com/tailscale/wireguard-go/tun"
 
 	"golang.org/x/crypto/curve25519"
 )
+
+func TestProtonSocketProtectionBeforeActivation(t *testing.T) {
+	inner := conn.NewStdNetBind()
+	defer inner.Close()
+	calls := 0
+	bind := &protonProtectedBind{Bind: inner, protect: func(open conn.Bind) error {
+		if open != inner {
+			t.Error("protected a different bind")
+		}
+		calls++
+		return nil
+	}}
+	for range 3 {
+		fns, port, err := bind.Open(0)
+		if err != nil || port == 0 || len(fns) == 0 {
+			t.Fatalf("open failed: %v", err)
+		}
+		if calls == 0 {
+			t.Fatal("receivers exposed before socket protection")
+		}
+		bind.Close()
+	}
+	if calls != 3 {
+		t.Fatal("reopened sockets were not protected")
+	}
+	rejected := errors.New("test protection rejected")
+	bind.protect = func(conn.Bind) error { return rejected }
+	if fns, _, err := bind.Open(0); !errors.Is(err, rejected) || len(fns) != 0 {
+		t.Fatal("failed protection exposed an active socket")
+	}
+	// Failed protection must release the bind so a subsequent retry can open it.
+	if _, _, err := inner.Open(0); err != nil {
+		t.Fatalf("failed protection leaked bind: %v", err)
+	}
+}
+
+func TestWatchMergedDatagramsCountsOversizedReads(t *testing.T) {
+	before := protonMergedDatagrams.Load()
+	recv := watchMergedDatagrams(func(_ []byte, packets []conn.ReceivedPacket) (int, error) {
+		packets[0].Size = protonMaxDatagram
+		packets[1].Size = protonMaxDatagram + 1
+		return 2, nil
+	})
+	packets := make([]conn.ReceivedPacket, 3)
+	packets[2].Size = 1 << 16 // Beyond n, so it must not be counted.
+	if n, err := recv(nil, packets); n != 2 || err != nil {
+		t.Fatalf("recv = %d, %v", n, err)
+	}
+	if got := protonMergedDatagrams.Load() - before; got != 1 {
+		t.Fatalf("counted %d oversized reads, want 1", got)
+	}
+}
 
 func protonTestKey(t *testing.T) (private, public string) {
 	t.Helper()

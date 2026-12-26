@@ -6,13 +6,6 @@
 // independent wireguard-go device. It is driven by the persistent protonTUN
 // (see proton_split.go) and sends its encrypted UDP via a protected socket so
 // the VpnService's 0.0.0.0/0 route does not loop it back into the tunnel.
-//
-// ON-DEVICE VERIFICATION NOTES (cannot be checked without a build):
-//   - PeekLookAtSocketFd4/6 come from conn/boundif_android.go in the
-//     tailscale/wireguard-go fork; only present under the android build tag.
-//   - DisableSomeRoamingForBrokenMobileSemantics and BindUpdate are standard
-//     wireguard-go device methods; confirm they exist in the pinned fork.
-
 package libtailscale
 
 import (
@@ -22,11 +15,56 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/tailscale/wireguard-go/conn"
 	"github.com/tailscale/wireguard-go/device"
 )
+
+// Open must protect every socket before WireGuard starts its receivers or
+// sends a handshake/keepalive. This also covers sockets opened by BindUpdate.
+type protonProtectedBind struct {
+	conn.Bind
+	protect func(conn.Bind) error
+}
+
+func (b *protonProtectedBind) Open(port uint16) ([]conn.ReceiveFunc, uint16, error) {
+	fns, actualPort, err := b.Bind.Open(port)
+	if err != nil {
+		return nil, 0, err
+	}
+	if err := b.protect(b.Bind); err != nil {
+		b.Bind.Close()
+		return nil, 0, fmt.Errorf("proton: protect WireGuard sockets: %w", err)
+	}
+	for i, fn := range fns {
+		fns[i] = watchMergedDatagrams(fn)
+	}
+	return fns, actualPort, nil
+}
+
+// protonMaxDatagram is the largest UDP payload on a standard 1500-byte link.
+// WireGuard cannot authenticate a larger read if the kernel merged a burst.
+const protonMaxDatagram = 1472
+
+var protonMergedDatagrams atomic.Int64
+
+// watchMergedDatagrams reports reads that would fail decryption silently, as
+// WireGuard's own logging of them is disabled at this log level.
+func watchMergedDatagrams(recv conn.ReceiveFunc) conn.ReceiveFunc {
+	return func(slab []byte, packets []conn.ReceivedPacket) (int, error) {
+		n, err := recv(slab, packets)
+		for _, p := range packets[:n] {
+			if p.Size > protonMaxDatagram {
+				if c := protonMergedDatagrams.Add(1); c == 1 || c%1000 == 0 {
+					log.Printf("proton: oversized WireGuard read: count=%d last=%d bytes", c, p.Size)
+				}
+			}
+		}
+		return n, err
+	}
+}
 
 // protonConfig holds the resolved parameters needed to bring up the tunnel.
 // The Kotlin control plane produces these after login + cert + server pick.
@@ -49,7 +87,7 @@ func newProtonDevice(mtu int, cfg protonConfig) (*protonDevice, error) {
 	// Device.Close also closes its TUN. Reusing that TUN for another device
 	// makes its reader immediately return os.ErrClosed and close the new device.
 	ptun := newProtonTUN(mtu)
-	bind := conn.NewStdNetBind()
+	bind := &protonProtectedBind{Bind: conn.NewStdNetBind(), protect: protectProtonBind}
 	logger := device.NewLogger(device.LogLevelError, "proton-wg: ")
 	dev := device.NewDevice(ptun, bind, logger)
 	// NOTE: upstream wireguard-go's DisableSomeRoamingForBrokenMobileSemantics()
@@ -65,7 +103,6 @@ func newProtonDevice(mtu int, cfg protonConfig) (*protonDevice, error) {
 		dev.Close()
 		return nil, fmt.Errorf("proton: device up: %w", err)
 	}
-	p.protect()
 	return p, nil
 }
 
@@ -87,53 +124,6 @@ func (p *protonDevice) configure(cfg protonConfig) error {
 	return nil
 }
 
-// protect marks the Proton UDP socket(s) so their packets bypass the VpnService
-// TUN. Must be called after the bind is opened (device.Up) and after each
-// BindUpdate (network change), because the fd changes.
-func (p *protonDevice) protect() {
-	type peeker interface {
-		PeekLookAtSocketFd4() (int, error)
-		PeekLookAtSocketFd6() (int, error)
-	}
-	pk, ok := p.dev.Bind().(peeker)
-	if !ok {
-		log.Printf("proton: bind has no fd peek; socket NOT protected (traffic will loop!)")
-		return
-	}
-	// PeekLookAtSocketFd{4,6} dereference the bind's *net.UDPConn directly and
-	// PANIC if that address family's socket isn't open. StdNetBind commonly
-	// opens a single dual-stack socket (v6) and leaves v4 nil, so guard each
-	// call and protect whichever socket(s) exist.
-	v4 := protectPeek("v4", pk.PeekLookAtSocketFd4)
-	v6 := protectPeek("v6", pk.PeekLookAtSocketFd6)
-	if !v4 && !v6 {
-		log.Printf("proton: WARNING no Proton socket protected; traffic may loop")
-	}
-}
-
-// protectPeek calls a PeekLookAtSocketFd function, recovering if that socket
-// isn't open, and protects the fd if found. Reports whether it protected one.
-func protectPeek(name string, peek func() (int, error)) (protected bool) {
-	defer func() {
-		if r := recover(); r != nil {
-			log.Printf("proton: %s socket not open (%v); skipping", name, r)
-		}
-	}()
-	fd, err := peek()
-	if err != nil {
-		log.Printf("proton: %s peek: %v", name, err)
-		return false
-	}
-	if fd > 0 {
-		if !protectSocket(fd) {
-			return false
-		}
-		log.Printf("proton: protected %s socket fd %d", name, fd)
-		return true
-	}
-	return false
-}
-
 // Rebind reopens the UDP socket after a network change and re-protects it.
 func (p *protonDevice) Rebind() {
 	p.mu.Lock()
@@ -145,7 +135,6 @@ func (p *protonDevice) Rebind() {
 		log.Printf("proton: BindUpdate: %v", err)
 		return
 	}
-	p.protect()
 }
 
 func (p *protonDevice) Close() {

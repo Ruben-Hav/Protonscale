@@ -363,6 +363,12 @@ func closeFileDescriptor() error {
 
 // CloseVPN closes any active TUN devices.
 func (b *backend) CloseTUNs() {
+	protonConnections.stop()
+	b.cancelProtonReadyTimeout()
+	protonMgr.enabled.Store(false)
+	protonMgr.ready.Store(false)
+	protonMgr.clearCurrentConn()
+	protonMgr.teardownDevice()
 	b.cancelProtonUnderlayProbe()
 	b.protonUnderlayStarted = false
 	b.protonUnderlayApplied = false
@@ -373,8 +379,8 @@ func (b *backend) CloseTUNs() {
 	// Proton retry must never recreate the interface after the user stopped it.
 	if b.protonDisconnectPending {
 		b.cancelProtonDisconnect()
-		protonMgr.notifyState("Disconnected")
 	}
+	protonMgr.notifyState("Disconnected")
 }
 
 // ifname is the interface name retrieved from LinkProperties on network change. If a network is lost, an empty string is passed in.
@@ -394,15 +400,9 @@ func (b *backend) NetworkChanged(ifname string) {
 		log.Printf("NetworkChanged: netMon is nil")
 	}
 
-	// ProtonVPN: rebind the Proton UDP socket onto the new network (and
-	// re-protect it), and tell the local agent whether the network is up.
-	available := ifname != ""
-	if dev := protonMgr.currentDevice(); dev != nil && available {
-		dev.Rebind()
-	}
-	if ag := protonMgr.currentAgent(); ag != nil {
-		ag.SetConnectivity(available)
-	}
+	// DNS updates can occur without a network change. Compare the Android
+	// network/address/route key on the backend loop before rebinding Proton.
+	requestProtonUnderlayCheck(false)
 }
 
 func (b *backend) getDNSBaseConfig() (ret dns.OSConfig, _ error) {

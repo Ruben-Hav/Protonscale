@@ -4,6 +4,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 ./tool/go test -race -count=1 -v \
     libtailscale/proton_device.go \
+    libtailscale/proton_gro_linux.go \
+    libtailscale/proton_gro_linux_test.go \
     libtailscale/proton_split.go \
     libtailscale/proton_trace_disabled.go \
     libtailscale/proton_nat.go \
@@ -12,6 +14,8 @@ cd "$(dirname "$0")/.."
     libtailscale/proton_underlay_probe.go \
     libtailscale/proton_logicals.go \
     libtailscale/proton_logicals_test.go \
+    libtailscale/proton_attempt.go \
+    libtailscale/proton_attempt_test.go \
     libtailscale/proton_routes.go \
     libtailscale/proton_routes_test.go \
     libtailscale/proton_socket_test.go \

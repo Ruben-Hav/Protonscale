@@ -19,6 +19,17 @@ import (
 
 var protonAPIClient = newProtonAPI()
 
+var errProtonConnectionChanged = errors.New("proton: current connection changed")
+
+// Check no-op actions on the backend loop too. Otherwise a pending older Stop
+// can win after this action has already told the UI the tunnel is Connected.
+func keepProtonConnection(attempt *protonConnectAttempt, logicalID string) error {
+	return submitProtonConnect(protonConnectRequest{
+		params: protonConnectParams{attempt: attempt, keepCurrentLogicalID: logicalID},
+		reply:  make(chan error, 1),
+	})
+}
+
 // ProtonLogin logs in with username+password. Returns a status string:
 //
 //	"ok"  - logged in
@@ -123,6 +134,12 @@ func ProtonListCountries() (string, error) {
 
 // ProtonConnectCountry auto-picks the fastest server in countryCode and connects.
 func ProtonConnectCountry(countryCode string) error {
+	return runProtonConnect(func(attempt *protonConnectAttempt) error {
+		return protonConnectCountry(attempt, countryCode)
+	})
+}
+
+func protonConnectCountry(attempt *protonConnectAttempt, countryCode string) error {
 	logicals, maxTier, err := protonLogicals()
 	if err != nil {
 		return err
@@ -131,12 +148,18 @@ func ProtonConnectCountry(countryCode string) error {
 	if dom == nil {
 		return fmt.Errorf("proton: no available server in %s", countryCode)
 	}
-	return connectToLogical(ls, dom)
+	return connectToLogical(attempt, ls, dom)
 }
 
 // ProtonConnectServer connects to a specific logical server (by its ID, as
 // returned by ProtonListServers), letting the user override the auto-pick.
 func ProtonConnectServer(logicalID string) error {
+	return runProtonConnect(func(attempt *protonConnectAttempt) error {
+		return protonConnectServer(attempt, logicalID)
+	})
+}
+
+func protonConnectServer(attempt *protonConnectAttempt, logicalID string) error {
 	logicals, maxTier, err := protonLogicals()
 	if err != nil {
 		return err
@@ -158,12 +181,16 @@ func ProtonConnectServer(logicalID string) error {
 	if dom == nil {
 		return fmt.Errorf("proton: server %s is offline", ls.Name)
 	}
-	return connectToLogical(ls, dom)
+	return connectToLogical(attempt, ls, dom)
 }
 
 // ProtonFastestOverall connects to the fastest server across all countries
 // (the "Fastest overall" action). No-op if already on it.
 func ProtonFastestOverall() error {
+	return runProtonConnect(protonFastestOverall)
+}
+
+func protonFastestOverall(attempt *protonConnectAttempt) error {
 	logicals, maxTier, err := protonLogicals()
 	if err != nil {
 		return err
@@ -175,19 +202,26 @@ func ProtonFastestOverall() error {
 	if dom == nil {
 		return errors.New("proton: no server available")
 	}
-	if ls.ID == curLogicalID {
-		log.Printf("proton: already on the fastest server overall (%s)", ls.Name)
-		protonMgr.notifyState("Connected")
-		return nil
+	if err := attempt.ctx.Err(); err != nil {
+		return err
+	}
+	if ls.ID == curLogicalID && protonMgr.ready.Load() {
+		if err := keepProtonConnection(attempt, ls.ID); !errors.Is(err, errProtonConnectionChanged) {
+			return err
+		}
 	}
 	log.Printf("proton: fastest-overall -> %s (%s)", ls.ExitCountry, ls.Name)
-	return connectToLogical(ls, dom)
+	return connectToLogical(attempt, ls, dom)
 }
 
 // ProtonFastestInCountry connects to the fastest server within the country you
 // are currently connected to (the "Fastest in country" action; also the QS
 // tile). No-op if already on it.
 func ProtonFastestInCountry() error {
+	return runProtonConnect(protonFastestInCountry)
+}
+
+func protonFastestInCountry(attempt *protonConnectAttempt) error {
 	curLogicalID, curCountry := protonMgr.currentConn()
 	if curCountry == "" {
 		return errors.New("proton: not connected")
@@ -202,13 +236,16 @@ func ProtonFastestInCountry() error {
 	if dom == nil {
 		return fmt.Errorf("proton: no server available in %s", curCountry)
 	}
-	if ls.ID == curLogicalID {
-		log.Printf("proton: already on the fastest server in %s (%s)", curCountry, ls.Name)
-		protonMgr.notifyState("Connected")
-		return nil
+	if err := attempt.ctx.Err(); err != nil {
+		return err
+	}
+	if ls.ID == curLogicalID && protonMgr.ready.Load() {
+		if err := keepProtonConnection(attempt, ls.ID); !errors.Is(err, errProtonConnectionChanged) {
+			return err
+		}
 	}
 	log.Printf("proton: fastest-in-country %s -> %s", curCountry, ls.Name)
-	return connectToLogical(ls, dom)
+	return connectToLogical(attempt, ls, dom)
 }
 
 // ProtonConnectFresh connects Proton to the fastest server, preferring one that
@@ -216,6 +253,10 @@ func ProtonFastestInCountry() error {
 // toggled on). It stays within the armed auto-connect country if one is set,
 // otherwise picks the fastest server anywhere.
 func ProtonConnectFresh() error {
+	return runProtonConnect(protonConnectFresh)
+}
+
+func protonConnectFresh(attempt *protonConnectAttempt) error {
 	logicals, maxTier, err := protonLogicals()
 	if err != nil {
 		return err
@@ -243,7 +284,7 @@ func ProtonConnectFresh() error {
 		return errors.New("proton: no server available")
 	}
 	log.Printf("proton: exit-node connect -> %s (%s)", ls.ExitCountry, ls.Name)
-	return connectToLogical(ls, dom)
+	return connectToLogical(attempt, ls, dom)
 }
 
 // ProtonCurrentServer returns the connected server as JSON {name, country, load}
@@ -317,18 +358,29 @@ func protonLogicals() (*logicalsResp, int, error) {
 }
 
 // connectToLogical registers a fresh key and brings up the tunnel to ls/dom.
-func connectToLogical(ls *logicalServer, dom *connectingDomain) error {
+func connectToLogical(attempt *protonConnectAttempt, ls *logicalServer, dom *connectingDomain) error {
+	if err := attempt.ctx.Err(); err != nil {
+		return err
+	}
 	if dom.Domain == "" {
 		return fmt.Errorf("proton: server %s has no local-agent certificate name", ls.Name)
 	}
 	// Generate a fresh key and certify it (registers the public key so the
 	// derived WireGuard key is accepted by the server).
-	pub, err := ProtonGenerateKey()
+	keys, err := newProtonKeys()
 	if err != nil {
 		return err
 	}
-	cert, err := protonAPIClient.GetCertificate(pub)
+	pub, err := keys.PublicKeyPKIXBase64()
 	if err != nil {
+		return err
+	}
+	accelerator := protonAPIClient.acceleratorEnabled()
+	cert, err := protonAPIClient.getCertificate(attempt.ctx, pub, accelerator)
+	if err != nil {
+		return err
+	}
+	if err := attempt.ctx.Err(); err != nil {
 		return err
 	}
 	entryIP := dom.entryIP()
@@ -337,6 +389,9 @@ func connectToLogical(ls *logicalServer, dom *connectingDomain) error {
 	}
 	req := protonConnectRequest{
 		params: protonConnectParams{
+			attempt:               attempt,
+			keys:                  keys,
+			accelerator:           &accelerator,
 			serverPublicKeyBase64: dom.X25519PublicKey,
 			endpoint:              fmt.Sprintf("%s:%d", entryIP, dom.port()),
 			certPEM:               cert.Certificate,
@@ -349,8 +404,7 @@ func connectToLogical(ls *logicalServer, dom *connectingDomain) error {
 		reply: make(chan error, 1),
 	}
 	configureProtonAgent(&req.params, dom)
-	onProtonConnect <- req
-	return <-req.reply
+	return submitProtonConnect(req)
 }
 
 // pickDomain returns the first online physical server (with a WG pubkey) in ls.
@@ -372,7 +426,7 @@ func pickBest(logicals *logicalsResp, maxTier int, accept func(*logicalServer) b
 	bestLoad := math.MaxInt
 	for i := range logicals.LogicalServers {
 		ls := &logicals.LogicalServers[i]
-		if ls.Status != 1 || ls.Tier > maxTier || !accept(ls) {
+		if ls.Status != 1 || ls.Tier > maxTier || !accept(ls) || pickDomain(ls) == nil {
 			continue
 		}
 		if ls.Score < bestScore || (ls.Score == bestScore && ls.Load < bestLoad) {

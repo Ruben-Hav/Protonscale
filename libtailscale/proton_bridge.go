@@ -3,10 +3,9 @@
 
 // Bridge between the Kotlin control plane and the Go data plane for ProtonVPN.
 //
-// The Kotlin side handles login (protoncore, incl. 2FA/human-verification), the
-// authenticated Proton REST API (account/tier, /vpn/v1/logicals server list,
-// POST /vpn/v1/certificate), and country/server selection. It then drives the
-// Go data plane through the exported functions below:
+// The account connection functions in proton_login_bridge.go own the API
+// preparation and keep each certificate with its own ephemeral keypair. Kotlin
+// drives them from background threads. The legacy low-level bridge also exposes:
 //
 //   1. ProtonGenerateKey()  -> Go makes an ed25519 keypair, returns the PKIX
 //      base64 public key. Kotlin sends it as ClientPublicKey to the cert API.
@@ -79,8 +78,9 @@ type protonManager struct {
 
 	// Agent callbacks enqueue events without waiting on the backend loop.
 	// Closing an agent can invoke callbacks synchronously on that loop.
-	agentEvents     []protonAgentEvent // guarded by mu; drained on runBackend
-	agentGeneration uint64             // backend loop only; retires pending Android waits
+	agentEvents      []protonAgentEvent // guarded by mu; drained on runBackend
+	agentGeneration  uint64             // backend loop only; retires pending Android waits
+	connectAttemptID uint64             // backend loop only; orders connect and stop actions
 
 	// Proton-assigned client tunnel addresses (from the .conf [Interface]
 	// Address), used to SNAT outbound traffic into the Proton tunnel.
@@ -161,6 +161,10 @@ func (m *protonManager) clearCurrentConn() {
 
 // protonConnectParams carries everything ProtonConnect needs to bring up a tunnel.
 type protonConnectParams struct {
+	keepCurrentLogicalID  string // backend-checked no-op for a fastest-server action
+	attempt               *protonConnectAttempt
+	keys                  *protonKeys // immutable keypair belonging to this certificate request
+	accelerator           *bool       // setting captured with the certificate request
 	serverPublicKeyBase64 string
 	endpoint              string // "ip:port"
 	certPEM               string // from POST /vpn/v1/certificate
@@ -237,20 +241,26 @@ func ProtonGenerateKey() (string, error) {
 // ProtonConnect brings up the ProtonVPN tunnel to the given server and starts
 // the local agent. Blocks until the data-plane device is up (or errors).
 func ProtonConnect(serverPublicKeyBase64, endpoint, certPEM, agentHost, agentCAsPEM, agentServerName string, keepalive int) error {
-	req := protonConnectRequest{
-		params: protonConnectParams{
-			serverPublicKeyBase64: serverPublicKeyBase64,
-			endpoint:              endpoint,
-			certPEM:               certPEM,
-			agentHost:             agentHost,
-			agentCAsPEM:           agentCAsPEM,
-			agentServerName:       agentServerName,
-			keepalive:             keepalive,
-		},
-		reply: make(chan error, 1),
-	}
-	onProtonConnect <- req
-	return <-req.reply
+	return runProtonConnect(func(attempt *protonConnectAttempt) error {
+		protonMgr.mu.Lock()
+		keys := protonMgr.keys
+		protonMgr.mu.Unlock()
+		req := protonConnectRequest{
+			params: protonConnectParams{
+				attempt:               attempt,
+				keys:                  keys,
+				serverPublicKeyBase64: serverPublicKeyBase64,
+				endpoint:              endpoint,
+				certPEM:               certPEM,
+				agentHost:             agentHost,
+				agentCAsPEM:           agentCAsPEM,
+				agentServerName:       agentServerName,
+				keepalive:             keepalive,
+			},
+			reply: make(chan error, 1),
+		}
+		return submitProtonConnect(req)
+	})
 }
 
 // ProtonConnectManual brings up the Proton tunnel from raw WireGuard parameters
@@ -259,22 +269,39 @@ func ProtonConnect(serverPublicKeyBase64, endpoint, certPEM, agentHost, agentCAs
 // plane on-device. privateKeyBase64 and serverPublicKeyBase64 are standard
 // WireGuard base64 keys; endpoint is "ip:port".
 func ProtonConnectManual(privateKeyBase64, serverPublicKeyBase64, endpoint, clientAddresses string) error {
-	req := protonConnectRequest{
-		params: protonConnectParams{
-			serverPublicKeyBase64: serverPublicKeyBase64,
-			endpoint:              endpoint,
-			manualPrivateKeyB64:   privateKeyBase64,
-			clientAddresses:       clientAddresses,
-		},
-		reply: make(chan error, 1),
+	return runProtonConnect(func(attempt *protonConnectAttempt) error {
+		req := protonConnectRequest{
+			params: protonConnectParams{
+				attempt:               attempt,
+				serverPublicKeyBase64: serverPublicKeyBase64,
+				endpoint:              endpoint,
+				manualPrivateKeyB64:   privateKeyBase64,
+				clientAddresses:       clientAddresses,
+			},
+			reply: make(chan error, 1),
+		}
+		return submitProtonConnect(req)
+	})
+}
+
+func submitProtonConnect(req protonConnectRequest) error {
+	select {
+	case <-req.params.attempt.ctx.Done():
+		return req.params.attempt.ctx.Err()
+	case onProtonConnect <- req:
 	}
-	onProtonConnect <- req
-	return <-req.reply
+	select {
+	case <-req.params.attempt.ctx.Done():
+		return req.params.attempt.ctx.Err()
+	case err := <-req.reply:
+		return err
+	}
 }
 
 // ProtonDisconnect tears down the ProtonVPN tunnel; non-tailnet traffic returns
 // to the device's normal internet path.
 func ProtonDisconnect() {
+	protonConnections.stop()
 	select {
 	case onProtonDisconnect <- struct{}{}:
 	default:
@@ -294,23 +321,38 @@ func SetProtonStatusReceiver(r ProtonStatusReceiver) {
 // --- Backend-side lifecycle (run on the runBackend select loop) ---
 
 func (b *backend) protonConnect(p protonConnectParams) (err error) {
+	if p.attempt == nil || p.attempt.ctx.Err() != nil {
+		return errors.New("proton: connection request cancelled")
+	}
+	if vpnService.service == nil || b.lastCfg == nil || len(b.lastCfg.LocalAddrs) == 0 {
+		return errors.New("proton: start Tailscale before connecting Proton")
+	}
+	if p.keepCurrentLogicalID != "" {
+		id, _ := protonMgr.currentConn()
+		if id != p.keepCurrentLogicalID || !protonMgr.ready.Load() || !protonMgr.enabled.Load() {
+			return errProtonConnectionChanged
+		}
+		protonMgr.connectAttemptID = p.attempt.id
+		protonMgr.notifyState("Connected")
+		return nil
+	}
+	started := false
 	// A ProtonVPN failure must never crash the Tailscale backend (this runs on
 	// the runBackend loop). Convert any panic into an error.
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("proton: connect panicked: %v\n%s", r, debug.Stack())
-			protonMgr.enabled.Store(false)
-			protonMgr.ready.Store(false)
 			err = fmt.Errorf("proton: internal error: %v", r)
+		}
+		if started && (err != nil || p.attempt.ctx.Err() != nil) {
+			b.protonDisconnect()
 		}
 	}()
 
 	manual := p.manualPrivateKeyB64 != ""
 	log.Printf("proton: protonConnect(manual=%v, endpoint=%s)", manual, p.endpoint)
 
-	protonMgr.mu.Lock()
-	keys := protonMgr.keys
-	protonMgr.mu.Unlock()
+	keys := p.keys
 
 	var privHex string
 	if manual {
@@ -326,11 +368,8 @@ func (b *backend) protonConnect(p protonConnectParams) (err error) {
 		privHex = keys.X25519PrivateHex()
 	}
 
-	// Record the Proton client addresses for SNAT before refreshTUN (updateTUN
-	// builds the NAT mapping). Touched only on the runBackend loop.
-	protonMgr.protonV4, protonMgr.protonV6 = parseClientAddrs(p.clientAddresses)
-	protonMgr.agentAddr, _ = netip.ParseAddr(hostOnly(p.agentHost))
-	log.Printf("proton: client addrs v4=%v v6=%v", protonMgr.protonV4, protonMgr.protonV6)
+	v4, v6 := parseClientAddrs(p.clientAddresses)
+	agentAddr, _ := netip.ParseAddr(hostOnly(p.agentHost))
 
 	serverHex, err := serverPublicHexFromBase64(p.serverPublicKeyBase64)
 	if err != nil {
@@ -346,9 +385,10 @@ func (b *backend) protonConnect(p protonConnectParams) (err error) {
 	// Idempotency guard: if we're already up on exactly this config, don't tear
 	// down and rebuild (that churn unprotects the socket and breaks traffic).
 	protonMgr.mu.Lock()
-	alreadyUp := protonMgr.dev != nil && protonMgr.cfg == cfg
+	alreadyUp := protonMgr.dev != nil && protonMgr.cfg == cfg && protonMgr.protonV4 == v4 && protonMgr.protonV6 == v6 && protonMgr.agentAddr == agentAddr
 	protonMgr.mu.Unlock()
 	if alreadyUp {
+		protonMgr.connectAttemptID = p.attempt.id
 		log.Printf("proton: already connected to this config; ignoring duplicate connect")
 		return nil
 	}
@@ -356,14 +396,18 @@ func (b *backend) protonConnect(p protonConnectParams) (err error) {
 	// Stop forwarding while replacing the device. Each WireGuard device owns
 	// a fresh TUN; only Android VpnService reconfigures reuse that live TUN.
 	b.cancelProtonDisconnect()
+	b.cancelProtonReadyTimeout()
+	protonMgr.connectAttemptID = p.attempt.id
+	started = true
 	protonMgr.ready.Store(false)
 	protonMgr.teardownDevice()
+	protonMgr.protonV4, protonMgr.protonV6, protonMgr.agentAddr = v4, v6, agentAddr
+	log.Printf("proton: client addrs v4=%v v6=%v", v4, v6)
 
 	protonMgr.enabled.Store(true)
 
 	dev, err := newProtonDevice(defaultMTU, cfg)
 	if err != nil {
-		b.protonDisconnect()
 		return err
 	}
 	protonMgr.mu.Lock()
@@ -379,8 +423,10 @@ func (b *backend) protonConnect(p protonConnectParams) (err error) {
 
 	// Re-run updateTUN to install the demux and capture the default route.
 	if err := b.refreshTUN(); err != nil {
-		b.protonDisconnect()
 		return fmt.Errorf("proton: configure VPN routes: %w", err)
+	}
+	if err := p.attempt.ctx.Err(); err != nil {
+		return err
 	}
 
 	// Only the explicit in-tunnel control address is available before the
@@ -398,10 +444,10 @@ func (b *backend) protonConnect(p protonConnectParams) (err error) {
 			serverCAsPEM:   p.agentCAsPEM,
 			host:           p.agentHost,
 			certServerName: p.agentServerName,
+			accelerator:    p.accelerator,
 		}, protonMgr.agentCallbacks(dev), true)
 		if aerr != nil {
 			log.Printf("proton: local agent start failed: %v", aerr)
-			b.protonDisconnect()
 			return fmt.Errorf("proton: local agent start: %w", aerr)
 		} else {
 			protonMgr.mu.Lock()
@@ -417,6 +463,7 @@ func (b *backend) protonConnect(p protonConnectParams) (err error) {
 			}
 		}()
 	}
+	b.startProtonReadyTimeout(dev)
 	return nil
 }
 
@@ -435,6 +482,7 @@ func (m *protonManager) currentAgent() *protonAgent {
 }
 
 func (b *backend) protonDisconnect() {
+	b.cancelProtonReadyTimeout()
 	b.cancelProtonDisconnect()
 	b.protonDisconnectPending = true
 	protonMgr.enabled.Store(false)
@@ -517,19 +565,55 @@ func (m *protonManager) teardownDevice() {
 
 // handshakeFinished runs on the backend loop so a replaced device can never
 // overwrite the new connection's state with a late success or timeout.
-func (m *protonManager) handshakeFinished(result protonHandshakeResult) {
+func (b *backend) handshakeFinished(result protonHandshakeResult) {
+	m := protonMgr
 	if m.currentDevice() != result.dev || !m.enabled.Load() {
 		return
 	}
 	if result.err != nil {
-		m.ready.Store(false)
 		log.Printf("proton: connection failed: %v", result.err)
-		m.notifyState("Disconnected")
+		b.protonDisconnect()
 		m.notifyError(0, result.err.Error())
 		return
 	}
 	log.Printf("proton: WireGuard handshake complete")
+	b.cancelProtonReadyTimeout()
 	m.notifyState("Connected")
+}
+
+// Authentication, feature acknowledgement and later agent reconnection are
+// bounded. Repeated Connecting callbacks cannot extend the same deadline.
+const protonReadyTimeout = 30 * time.Second
+
+func (b *backend) startProtonReadyTimeout(dev *protonDevice) {
+	if b.protonReadyTimer == nil {
+		b.protonReadyDevice = dev
+		b.protonReadyTimer = time.NewTimer(protonReadyTimeout)
+	}
+}
+
+func (b *backend) cancelProtonReadyTimeout() {
+	if b.protonReadyTimer != nil {
+		b.protonReadyTimer.Stop()
+	}
+	b.protonReadyTimer, b.protonReadyDevice = nil, nil
+}
+
+func (b *backend) protonReadyTimeoutChan() <-chan time.Time {
+	if b.protonReadyTimer != nil {
+		return b.protonReadyTimer.C
+	}
+	return nil
+}
+
+func (b *backend) protonReadinessTimedOut() {
+	dev := b.protonReadyDevice
+	b.cancelProtonReadyTimeout()
+	if dev == nil || dev != protonMgr.currentDevice() || !protonMgr.enabled.Load() {
+		return
+	}
+	b.protonDisconnect()
+	protonMgr.notifyError(0, "Proton connection did not become ready within 30 seconds; disconnected")
 }
 
 // agentCallbacks maps local-agent events to readiness + UI notifications.

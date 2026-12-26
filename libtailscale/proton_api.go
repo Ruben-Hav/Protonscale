@@ -74,8 +74,9 @@ type protonSession struct {
 func (s protonSession) hasTokens() bool { return s.UID != "" && s.AccessToken != "" }
 
 type protonAPI struct {
-	http     *http.Client
-	logicals protonLogicalsCache
+	http      *http.Client
+	logicals  protonLogicalsCache
+	refreshMu sync.Mutex // serialize refresh-token rotation across API callers
 
 	mu      sync.Mutex
 	session protonSession
@@ -356,6 +357,10 @@ func (a *protonAPI) do(method, path string, body any, out any, authed bool) erro
 }
 
 func (a *protonAPI) doRetry(method, path string, body any, out any, authed, allowRefresh bool) error {
+	return a.doRetryContext(context.Background(), method, path, body, out, authed, allowRefresh)
+}
+
+func (a *protonAPI) doRetryContext(ctx context.Context, method, path string, body any, out any, authed, allowRefresh bool) error {
 	var rdr io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -364,7 +369,7 @@ func (a *protonAPI) doRetry(method, path string, body any, out any, authed, allo
 		}
 		rdr = bytes.NewReader(b)
 	}
-	req, err := http.NewRequest(method, protonAPIBase+path, rdr)
+	req, err := http.NewRequestWithContext(ctx, method, protonAPIBase+path, rdr)
 	if err != nil {
 		return err
 	}
@@ -409,8 +414,11 @@ func (a *protonAPI) doRetry(method, path string, body any, out any, authed, allo
 	}
 	// Expired/invalid access token on a non-auth endpoint: refresh once and retry.
 	if perr.Code == 401 && authed && allowRefresh && !strings.HasPrefix(path, "/auth/") {
-		if err := a.refresh(); err == nil {
-			return a.doRetry(method, path, body, out, authed, false)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := a.refresh(s); err == nil {
+			return a.doRetryContext(ctx, method, path, body, out, authed, false)
 		}
 	}
 	if e := perr.err(); e != nil {
@@ -429,10 +437,19 @@ func (a *protonAPI) doRetry(method, path string, body any, out any, authed, allo
 
 // refresh obtains a new access token using the stored refresh token, and
 // re-persists the session.
-func (a *protonAPI) refresh() error {
+func (a *protonAPI) refresh(expired protonSession) error {
+	a.refreshMu.Lock()
+	defer a.refreshMu.Unlock()
 	a.mu.Lock()
 	uid, rt := a.session.UID, a.session.RefreshToken
+	accessToken := a.session.AccessToken
 	a.mu.Unlock()
+	if uid != expired.UID {
+		return errors.New("proton: session changed during request")
+	}
+	if accessToken != expired.AccessToken {
+		return nil // Another caller already rotated this access token.
+	}
 	if uid == "" || rt == "" {
 		return errors.New("proton: no refresh token")
 	}
@@ -447,11 +464,18 @@ func (a *protonAPI) refresh() error {
 		AccessToken  string `json:"AccessToken"`
 		RefreshToken string `json:"RefreshToken"`
 	}
+	// Once refresh starts, finish saving rotated tokens even if the user
+	// cancels the connection. Aborting here can lose the only valid refresh
+	// token. The HTTP client's normal timeout still bounds the request.
 	if err := a.doRetry(http.MethodPost, "/auth/v4/refresh", body, &rr, true, false); err != nil {
 		log.Printf("proton: token refresh failed: %v", err)
 		return err
 	}
 	a.mu.Lock()
+	if a.session.UID != uid || a.session.RefreshToken != rt || a.session.AccessToken != accessToken {
+		a.mu.Unlock()
+		return errors.New("proton: session changed during token refresh")
+	}
 	a.session.AccessToken = rr.AccessToken
 	if rr.RefreshToken != "" {
 		a.session.RefreshToken = rr.RefreshToken
@@ -669,6 +693,10 @@ type certResp struct {
 // account and returns a certificate. Registration is what lets the derived
 // WireGuard key connect.
 func (a *protonAPI) GetCertificate(clientPublicKeyPKIXBase64 string) (*certResp, error) {
+	return a.getCertificate(context.Background(), clientPublicKeyPKIXBase64, a.acceleratorEnabled())
+}
+
+func (a *protonAPI) getCertificate(ctx context.Context, clientPublicKeyPKIXBase64 string, accelerator bool) (*certResp, error) {
 	body := map[string]any{
 		"ClientPublicKey":     clientPublicKeyPKIXBase64,
 		"ClientPublicKeyMode": "EC",
@@ -677,10 +705,10 @@ func (a *protonAPI) GetCertificate(clientPublicKeyPKIXBase64 string) (*certResp,
 		// Proton's certificate API binds these server-side settings to the
 		// registered WireGuard key. SplitTCP is VPN Accelerator, as used by
 		// Proton's official WireGuard clients; it does not change UDP transport.
-		"Features": map[string]bool{"SplitTCP": a.acceleratorEnabled()},
+		"Features": map[string]bool{"SplitTCP": accelerator},
 	}
 	var out certResp
-	if err := a.do(http.MethodPost, "/vpn/v1/certificate", body, &out, true); err != nil {
+	if err := a.doRetryContext(ctx, http.MethodPost, "/vpn/v1/certificate", body, &out, true, true); err != nil {
 		return nil, err
 	}
 	return &out, nil

@@ -40,6 +40,11 @@ tailnet/subnet routes, and IPv6 exit nodes retain their routes. Probes use
 protected, network-bound TCP connections, run on network changes/disconnect,
 and retry failed paths every three minutes while the VPN service is active.
 
+Proton's WireGuard sockets disable UDP GRO. The pinned wireguard-go enables it on
+Android but cannot split merged reads there, so bursts would fail decryption and
+downloads would fall to a few KB/s. Logcat reports any recurrence as
+`proton: oversized WireGuard read`.
+
 Build the debug APK for ARM64 phones and x86-64 emulators with Docker Desktop:
 
 ```powershell

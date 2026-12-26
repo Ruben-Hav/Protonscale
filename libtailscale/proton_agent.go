@@ -115,6 +115,7 @@ type protonAgentParams struct {
 	serverCAsPEM   string // Proton local-agent CA bundle
 	host           string // agent host inside the tunnel, e.g. "10.2.0.1:65432"
 	certServerName string // expected server certificate name
+	accelerator    *bool  // certificate's setting; nil uses the saved preference
 }
 
 // protonAgent wraps a live local-agent connection.
@@ -124,6 +125,9 @@ type protonAgent struct {
 
 func newProtonAgent(p protonAgentParams, cb protonAgentCallbacks, connectivity bool) (*protonAgent, error) {
 	accelerator := protonAPIClient.acceleratorEnabled()
+	if p.accelerator != nil {
+		accelerator = *p.accelerator
+	}
 	client := &protonNativeClient{cb: cb, wantAccelerator: accelerator}
 	features := agent.NewFeatures()
 	features.SetBool("split-tcp", accelerator)

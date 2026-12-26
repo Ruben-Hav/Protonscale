@@ -77,6 +77,15 @@ Proton at completion. The comparison server names must still be available;
 Proton certificate-generation rate limits; repeated reconnect loops can exhaust
 this quota even though the login stays valid.
 
+`./integration/proton-diagnostics/verify-lifecycle.ps1` checks cancellation while
+certificate preparation is running, verifies that no late connection returns,
+and deliberately connects a manual WireGuard fixture to `127.0.0.1:9` to verify
+that a failed handshake restores internet access. It also checks a full VPN
+service stop/start. These checks retain both saved logins and the node identity;
+they finish with Proton disconnected and Tailscale running. The loopback fixture
+does not use or disclose an account private key. These are explicit test
+controller commands; the normal APK still has no fault-injection native APIs.
+
 Profile serialization allocates memory itself; exclude those stacks when
 examining allocation deltas, as shown above. Heap profiles are sampled, so use
 the manifest's runtime counters for exact allocation totals. Short runs may

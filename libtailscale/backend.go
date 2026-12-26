@@ -113,6 +113,8 @@ type backend struct {
 	protonDisconnectPending  bool
 	protonDisconnectAttempts int
 	protonDisconnectTimer    *time.Timer
+	protonReadyTimer         *time.Timer
+	protonReadyDevice        *protonDevice
 	protonUnderlayGeneration uint64
 	protonUnderlayCancel     context.CancelFunc
 	protonUnderlayTimer      *time.Timer
@@ -302,7 +304,11 @@ func (a *App) runBackend(ctx context.Context, hardwareAttestation bool) error {
 		case req := <-onProtonConnect:
 			req.reply <- b.protonConnect(req.params)
 		case <-onProtonDisconnect:
-			b.protonDisconnect()
+			if protonConnections.shouldStop(protonMgr.connectAttemptID) {
+				b.protonDisconnect()
+			}
+		case <-b.protonReadyTimeoutChan():
+			b.protonReadinessTimedOut()
 		case <-b.protonDisconnectRetryChan():
 			b.restoreAfterProtonDisconnect()
 		case <-onProtonUnderlayCheck:
@@ -312,13 +318,18 @@ func (a *App) runBackend(ctx context.Context, hardwareAttestation bool) error {
 		case <-b.protonUnderlayRetryChan():
 			b.startProtonUnderlayProbe(true)
 		case result := <-onProtonHandshake:
-			protonMgr.handshakeFinished(result)
+			b.handshakeFinished(result)
 		case <-onProtonAgent:
 			protonMgr.handleAgentEvents(func() {
 				if !b.appCtx.WaitForVPNNetworkReady(500) {
 					log.Printf("proton: Android VPN validation wait timed out; using authenticated agent readiness")
 				}
 			})
+			if protonMgr.ready.Load() {
+				b.cancelProtonReadyTimeout()
+			} else if dev := protonMgr.currentDevice(); dev != nil {
+				b.startProtonReadyTimeout(dev)
+			}
 		case r := <-onProtonReceiver:
 			protonMgr.mu.Lock()
 			protonMgr.receiver = r

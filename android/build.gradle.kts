@@ -25,7 +25,7 @@ android {
     minSdk = 26
     targetSdk = androidApiLevel
 
-    versionCode = 622
+    versionCode = 624
     versionName = getVersionProperty("VERSION_LONG")
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

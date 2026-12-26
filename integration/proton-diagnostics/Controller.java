@@ -30,6 +30,8 @@ public final class Controller extends Instrumentation {
   private volatile String state="Disconnected", error="";
   private String serverID, identity;
   private boolean originalAccelerator, settingsCaptured;
+  private volatile Thread connectTask;
+  private volatile String connectTaskError="";
   @Override public void onCreate(Bundle a){super.onCreate(a);args=a;start();}
   void require(boolean ok,String message)throws Exception{if(!ok)throw new Exception(message);}
   String api(String method,String endpoint)throws Exception{
@@ -52,6 +54,8 @@ public final class Controller extends Instrumentation {
       .put("cpuMs",Process.getElapsedCpuTime()).put("elapsedMs",SystemClock.elapsedRealtime())
       .put("protonLoggedIn",Libtailscale.protonIsLoggedIn()).put("identityUnchanged",identity.equals(identity()))
       .put("nodeFingerprint",identity)
+      .put("connectTaskRunning",connectTask!=null&&connectTask.isAlive()).put("connectTaskError",connectTaskError)
+      .put("tailnetState",new JSONObject(api("GET","status?peers=false")).optString("BackendState"))
       .put("accelerator",Libtailscale.protonAcceleratorEnabled()).put("server",new JSONObject(Libtailscale.protonCurrentServer()));
   }
   JSONObject network()throws Exception{
@@ -107,6 +111,20 @@ public final class Controller extends Instrumentation {
       case "/network":return network();
       case "/connect":
         if(body.has("serverID"))serverID=body.getString("serverID");error="";state="Connecting";long connectStarted=SystemClock.elapsedRealtime();Libtailscale.protonConnectServer(serverID);await("Connected");return stats().put("connectMs",SystemClock.elapsedRealtime()-connectStarted);
+      case "/connect/start":{
+        require(connectTask==null||!connectTask.isAlive(),"A connect test is already running");
+        final String selected=body.optString("serverID",serverID);error="";connectTaskError="";state="Connecting";
+        java.util.concurrent.CountDownLatch started=new java.util.concurrent.CountDownLatch(1);
+        connectTask=new Thread(()->{started.countDown();try{Libtailscale.protonConnectServer(selected);}catch(Throwable e){connectTaskError=e.toString();}});
+        connectTask.start();require(started.await(5,java.util.concurrent.TimeUnit.SECONDS),"Connect worker did not start");return stats();
+      }
+      case "/test/handshake-timeout":{
+        require(state.equals("Disconnected"),"Disconnect before the handshake failure test");
+        byte[] privateKey=new byte[32],publicKey=new byte[32];privateKey[0]=1;publicKey[0]=9;
+        error="";state="Connecting";long begin=SystemClock.elapsedRealtime();
+        Libtailscale.protonConnectManual(Base64.getEncoder().encodeToString(privateKey),Base64.getEncoder().encodeToString(publicKey),"127.0.0.1:9","10.2.0.2/32");
+        await("Disconnected");return stats().put("failure",error).put("failureMs",SystemClock.elapsedRealtime()-begin);
+      }
       case "/servers":return new JSONObject().put("servers",new JSONArray(Libtailscale.protonListServers("NL")));
       case "/tailnet/stop":case "/tailnet/start":{
         Intent i=new Intent();i.setClassName("com.tailscale.ipn.debug","com.tailscale.ipn.IPNService");i.setAction(path.endsWith("stop")?"com.tailscale.ipn.STOP_VPN":"com.tailscale.ipn.START_VPN");if(path.endsWith("stop"))getTargetContext().startService(i);else getTargetContext().startForegroundService(i);Thread.sleep(500);return stats();
