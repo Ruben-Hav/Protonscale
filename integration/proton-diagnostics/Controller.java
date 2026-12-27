@@ -125,7 +125,7 @@ public final class Controller extends Instrumentation {
         Libtailscale.protonConnectManual(Base64.getEncoder().encodeToString(privateKey),Base64.getEncoder().encodeToString(publicKey),"127.0.0.1:9","10.2.0.2/32");
         await("Disconnected");return stats().put("failure",error).put("failureMs",SystemClock.elapsedRealtime()-begin);
       }
-      case "/servers":return new JSONObject().put("servers",new JSONArray(Libtailscale.protonListServers("NL")));
+      case "/servers":return new JSONObject().put("servers",new JSONArray(Libtailscale.protonListServers("NL","")));
       case "/tailnet/stop":case "/tailnet/start":{
         Intent i=new Intent();i.setClassName("com.tailscale.ipn.debug","com.tailscale.ipn.IPNService");i.setAction(path.endsWith("stop")?"com.tailscale.ipn.STOP_VPN":"com.tailscale.ipn.START_VPN");if(path.endsWith("stop"))getTargetContext().startService(i);else getTargetContext().startForegroundService(i);Thread.sleep(500);return stats();
       }
@@ -175,7 +175,7 @@ public final class Controller extends Instrumentation {
       Intent start=new Intent();start.setClassName("com.tailscale.ipn.debug","com.tailscale.ipn.IPNService");start.setAction("com.tailscale.ipn.START_VPN");ctx.startForegroundService(start);
       long end=SystemClock.elapsedRealtime()+30000;while(SystemClock.elapsedRealtime()<end&&!new JSONObject(api("GET","status?peers=false")).optString("BackendState").equals("Running"))Thread.sleep(100);
       require(Libtailscale.protonIsLoggedIn(),"The saved Proton session is unavailable");identity=identity();originalAccelerator=Libtailscale.protonAcceleratorEnabled();settingsCaptured=true;
-      serverID=args.getString("serverID");if(serverID==null)serverID=new JSONArray(Libtailscale.protonListServers("NL")).getJSONObject(0).getString("id");
+      serverID=args.getString("serverID");if(serverID==null)serverID=new JSONArray(Libtailscale.protonListServers("NL","")).getJSONObject(0).getString("id");
       Libtailscale.setProtonStatusReceiver(new ProtonStatusReceiver(){public void onProtonState(String s){state=s;}public void onProtonError(long c,String s){error="Proton error "+c+": "+s;}});
       control();result.putString("stream","PASS: saved sessions preserved\n");
     }catch(Throwable e){code=1;result.putString("stream",android.util.Log.getStackTraceString(e));}

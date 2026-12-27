@@ -89,6 +89,7 @@ import com.tailscale.ipn.ui.navigation.PeerDetailsRoute
 import com.tailscale.ipn.ui.navigation.PermissionsRoute
 import com.tailscale.ipn.ui.navigation.ProtonCountriesRoute
 import com.tailscale.ipn.ui.navigation.ProtonRoute
+import com.tailscale.ipn.ui.navigation.ProtonEntriesRoute
 import com.tailscale.ipn.ui.navigation.ProtonServersRoute
 import com.tailscale.ipn.ui.navigation.RunExitNodeRoute
 import com.tailscale.ipn.ui.navigation.SearchRoute
@@ -125,6 +126,7 @@ import com.tailscale.ipn.ui.view.PeerDetailsView
 import com.tailscale.ipn.ui.view.PermissionsView
 import com.tailscale.ipn.ui.view.PrimaryActionButton
 import com.tailscale.ipn.ui.view.ProtonCountryPickerView
+import com.tailscale.ipn.ui.view.ProtonEntryPickerView
 import com.tailscale.ipn.ui.view.ProtonServerPickerView
 import com.tailscale.ipn.ui.view.ProtonView
 import com.tailscale.ipn.ui.view.RunExitNodeView
@@ -528,14 +530,31 @@ class MainActivity : ComponentActivity() {
               composable<ProtonCountriesRoute> {
                 ProtonCountryPickerView(
                     backToProton = backTo<ProtonRoute>(),
-                    onNavigateToServers = { cc -> navController.navigate(ProtonServersRoute(cc)) },
+                    onNavigateToServers = { country ->
+                      navController.navigate(
+                          if (country.secureCore > 0) ProtonEntriesRoute(country.code)
+                          else ProtonServersRoute(country.code))
+                    },
+                )
+              }
+              composable<ProtonEntriesRoute> { entry ->
+                val route = entry.toRoute<ProtonEntriesRoute>()
+                ProtonEntryPickerView(
+                    countryCode = route.countryCode,
+                    onBack = { navController.popBackStack() },
+                    onConnect = backTo<ProtonRoute>(),
+                    onNavigateToServers = { entryCode ->
+                      navController.navigate(ProtonServersRoute(route.countryCode, entryCode))
+                    },
                 )
               }
               composable<ProtonServersRoute> { entry ->
                 val route = entry.toRoute<ProtonServersRoute>()
                 ProtonServerPickerView(
                     countryCode = route.countryCode,
-                    backToCountries = backTo<ProtonCountriesRoute>(),
+                    entryCode = route.entryCode,
+                    onBack = { navController.popBackStack() },
+                    onConnect = backTo<ProtonRoute>(),
                 )
               }
               composable<AboutRoute> { AboutView(backTo<SettingsRoute>()) }

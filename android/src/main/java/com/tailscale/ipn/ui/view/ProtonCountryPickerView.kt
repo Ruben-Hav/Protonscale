@@ -38,17 +38,17 @@ import java.util.Locale
  * Lists ProtonVPN exit countries. Tapping a row auto-picks the fastest server in that country and
  * connects. The leading star toggles a favorite (favorites sort to the top); the leading play
  * marks the country to auto-connect when the VPN starts; the trailing arrow drills into the
- * individual servers of that country.
+ * routes to that country (Secure Core), or straight into its servers if there is only one.
  */
 @Composable
 fun ProtonCountryPickerView(
     backToProton: () -> Unit,
-    onNavigateToServers: (String) -> Unit,
+    onNavigateToServers: (ProtonCountry) -> Unit,
     model: ProtonViewModel = viewModel()
 ) {
   val countries by model.countries.collectAsState()
   val favorites by model.favorites.collectAsState()
-  val autoConnect by model.autoConnectCountry.collectAsState()
+  val autoConnect by model.autoConnect.collectAsState()
   val busy by model.busy.collectAsState()
 
   LaunchedEffect(Unit) {
@@ -75,7 +75,8 @@ fun ProtonCountryPickerView(
       LazyColumn(modifier = Modifier.padding(innerPadding)) {
         items(ordered, key = { it.code }) { country ->
           val isFav = favorites.contains(country.code)
-          val isAuto = autoConnect == country.code
+          val isAuto = autoConnect.first == country.code
+          val autoEntry = if (isAuto) autoConnect.second else ""
           ListItem(
               modifier =
                   Modifier.clickable {
@@ -91,24 +92,22 @@ fun ProtonCountryPickerView(
                             if (isFav) MaterialTheme.colorScheme.primary
                             else MaterialTheme.colorScheme.onSurfaceVariant)
                   }
-                  IconButton(onClick = { model.toggleAutoConnect(country.code) }) {
-                    Text(
-                        text = if (isAuto) "▶" else "▷", // auto-connect on start
-                        color =
-                            if (isAuto) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant)
-                  }
+                  // Marks the direct route, or turns off whichever route is marked.
+                  AutoConnectButton(isAuto) { model.toggleAutoConnect(country.code, autoEntry) }
                 }
               },
               headlineContent = { Text(countryDisplayName(country.code)) },
               supportingContent = {
                 val count = stringResource(R.string.proton_server_count, country.count)
-                Text(
-                    if (isAuto) "$count · ${stringResource(R.string.proton_autoconnect_badge)}"
-                    else count)
+                val badge =
+                    if (autoEntry.isEmpty()) stringResource(R.string.proton_autoconnect_badge)
+                    else
+                        stringResource(
+                            R.string.proton_autoconnect_badge_via, countryDisplayName(autoEntry))
+                Text(if (isAuto) "$count · $badge" else count)
               },
               trailingContent = {
-                IconButton(onClick = { onNavigateToServers(country.code) }) {
+                IconButton(onClick = { onNavigateToServers(country) }) {
                   Icon(
                       Icons.AutoMirrored.Filled.KeyboardArrowRight,
                       contentDescription = stringResource(R.string.proton_view_servers))
@@ -121,7 +120,19 @@ fun ProtonCountryPickerView(
   }
 }
 
-private fun countryDisplayName(code: String): String {
+/** Shows whether a country or route is connected automatically when the VPN starts. */
+@Composable
+internal fun AutoConnectButton(marked: Boolean, onClick: () -> Unit) {
+  IconButton(onClick = onClick) {
+    Text(
+        text = if (marked) "▶" else "▷",
+        color =
+            if (marked) MaterialTheme.colorScheme.primary
+            else MaterialTheme.colorScheme.onSurfaceVariant)
+  }
+}
+
+internal fun countryDisplayName(code: String): String {
   val name = Locale("", code).displayCountry
   return if (name.isBlank() || name == code) code else name
 }

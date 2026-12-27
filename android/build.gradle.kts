@@ -24,7 +24,7 @@ android {
     targetSdk = providers.gradleProperty("androidApiLevel").get().toInt()
 
     // Release builds take the number from the Git tag; see protonscale-release.yml.
-    versionCode = providers.environmentVariable("PROTONSCALE_VERSION_CODE").orNull?.toInt() ?: 626
+    versionCode = providers.environmentVariable("PROTONSCALE_VERSION_CODE").orNull?.toInt() ?: 627
     versionName = getVersionProperty("VERSION_LONG")
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

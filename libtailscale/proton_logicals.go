@@ -4,6 +4,7 @@
 package libtailscale
 
 import (
+	"cmp"
 	"sync"
 	"time"
 )
@@ -15,16 +16,44 @@ type logicalsResp struct {
 }
 
 type logicalServer struct {
-	ID          string             `json:"ID"`
-	Name        string             `json:"Name"`
-	ExitCountry string             `json:"ExitCountry"`
-	City        string             `json:"City"`
-	Tier        int                `json:"Tier"`
-	Features    int                `json:"Features"`
-	Load        int                `json:"Load"`
-	Score       float64            `json:"Score"`
-	Status      int                `json:"Status"`
-	Servers     []connectingDomain `json:"Servers"`
+	ID           string             `json:"ID"`
+	Name         string             `json:"Name"`
+	EntryCountry string             `json:"EntryCountry"`
+	ExitCountry  string             `json:"ExitCountry"`
+	City         string             `json:"City"`
+	Tier         int                `json:"Tier"`
+	Features     int                `json:"Features"`
+	Load         int                `json:"Load"`
+	Score        float64            `json:"Score"`
+	Status       int                `json:"Status"`
+	Servers      []connectingDomain `json:"Servers"`
+}
+
+// Bits of logicalServer.Features.
+const (
+	protonFeatureSecureCore = 1 << 0
+	protonFeatureTor        = 1 << 1
+)
+
+// protonRoute is how traffic reaches the exit country. The zero value is a
+// normal server: automatic choices never pick another kind by themselves.
+type protonRoute struct {
+	entry string // Secure Core: the country of the extra server in front
+	tor   bool
+}
+
+func (l *logicalServer) route() protonRoute {
+	r := protonRoute{tor: l.Features&protonFeatureTor != 0}
+	if l.Features&protonFeatureSecureCore != 0 {
+		r.entry = cmp.Or(l.EntryCountry, "?")
+	}
+	return r
+}
+
+// sameKind reports whether switching from one route to the other keeps the
+// protection the user chose. The Secure Core entry country itself may differ.
+func (r protonRoute) sameKind(o protonRoute) bool {
+	return r.tor == o.tor && (r.entry == "") == (o.entry == "")
 }
 
 type connectingDomain struct {

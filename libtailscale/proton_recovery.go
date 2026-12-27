@@ -47,6 +47,7 @@ type protonRecovery struct {
 	// connection that never worked is still closed and reported to the user.
 	established bool
 	country     string
+	route       protonRoute
 	certExpires time.Time // zero when unknown
 
 	active     bool // a replacement connection is wanted
@@ -108,7 +109,7 @@ func (b *backend) resetProtonRecovery() {
 	b.endProtonReconnect()
 	b.cancelProtonRefresh()
 	stopProtonTimer(&r.healthTimer)
-	r.established, r.country, r.certExpires = false, "", time.Time{}
+	r.established, r.country, r.route, r.certExpires = false, "", protonRoute{}, time.Time{}
 }
 
 func (b *backend) endProtonReconnect() {
@@ -137,7 +138,7 @@ func (b *backend) abandonProtonAttempt() {
 // that protonConnect just set up.
 func (b *backend) protonInstalled(p protonConnectParams) {
 	r := &b.protonRecovery
-	r.country = p.country
+	r.country, r.route = p.country, p.route
 	r.certExpires = p.certExpires
 	// With a wrong phone clock a new certificate can look expired. Ignore the
 	// expiry then, instead of renewing forever.
@@ -284,7 +285,7 @@ func (b *backend) startProtonReconnect() {
 	if !protonMgr.ready.Load() {
 		protonMgr.notifyState("Connecting")
 	}
-	plan := protonReconnectPlan{country: r.country, avoid: maps.Clone(r.tried), refetch: r.attempts == 1}
+	plan := protonReconnectPlan{country: r.country, route: r.route, avoid: maps.Clone(r.tried), refetch: r.attempts == 1}
 	if r.renewing && r.attempts == 1 {
 		plan.prefer, _ = protonMgr.currentConn()
 	}
@@ -432,6 +433,7 @@ func (r *protonRecovery) sleptSince(started time.Time, d time.Duration) bool {
 
 type protonReconnectPlan struct {
 	country string
+	route   protonRoute
 	prefer  string          // logical ID to keep if it is still online
 	avoid   map[string]bool // logical IDs and entry IPs
 	refetch bool            // the cached server list can predate a long sleep
@@ -445,7 +447,8 @@ type protonReconnectResult struct {
 }
 
 // protonReconnect connects with a new key and certificate, to a different
-// server in the same country where possible.
+// server in the same country where possible. It never trades Secure Core or Tor
+// for a normal server.
 func protonReconnect(attempt *protonConnectAttempt, plan protonReconnectPlan) (result protonReconnectResult) {
 	// Idle API connections do not survive sleep. Reusing one costs a full
 	// request timeout before the first real try.
@@ -476,7 +479,7 @@ func pickReconnectServer(logicals *logicalsResp, maxTier int, plan protonReconne
 	pick := func(accept func(*logicalServer, *connectingDomain) bool) (*logicalServer, *connectingDomain) {
 		return pickBest(logicals, maxTier, func(l *logicalServer) bool {
 			d := pickDomain(l)
-			return l.ExitCountry == plan.country && d != nil && d.Domain != "" && d.entryIP() != "" && accept(l, d)
+			return l.ExitCountry == plan.country && l.route().sameKind(plan.route) && d != nil && d.Domain != "" && d.entryIP() != "" && accept(l, d)
 		})
 	}
 	if plan.prefer != "" {
@@ -484,7 +487,12 @@ func pickReconnectServer(logicals *logicalsResp, maxTier int, plan protonReconne
 			return ls, dom, false
 		}
 	}
-	if ls, dom = pick(func(l *logicalServer, d *connectingDomain) bool { return !plan.avoid[l.ID] && !plan.avoid[d.entryIP()] }); dom != nil {
+	untried := func(l *logicalServer, d *connectingDomain) bool { return !plan.avoid[l.ID] && !plan.avoid[d.entryIP()] }
+	if ls, dom = pick(func(l *logicalServer, d *connectingDomain) bool { return untried(l, d) && l.route() == plan.route }); dom != nil {
+		return ls, dom, false
+	}
+	// Secure Core: another entry country.
+	if ls, dom = pick(untried); dom != nil {
 		return ls, dom, false
 	}
 	ls, dom = pick(func(*logicalServer, *connectingDomain) bool { return true })

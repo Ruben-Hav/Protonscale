@@ -16,7 +16,16 @@ import kotlinx.serialization.json.Json
 import libtailscale.Libtailscale
 import libtailscale.ProtonStatusReceiver
 
-@Serializable data class ProtonCountry(val code: String, val minTier: Int = 0, val count: Int = 0)
+@Serializable
+data class ProtonCountry(
+    val code: String,
+    val minTier: Int = 0,
+    val count: Int = 0,
+    val secureCore: Int = 0,
+)
+
+/** One way to reach a country. [entry] is the Secure Core entry country, empty for a direct one. */
+@Serializable data class ProtonEntry(val entry: String = "", val count: Int = 0)
 
 @Serializable
 data class ProtonServer(
@@ -24,14 +33,16 @@ data class ProtonServer(
     val name: String,
     val city: String = "",
     val load: Int = 0,
-    val tier: Int = 0
+    val tier: Int = 0,
+    val tor: Boolean = false,
 )
 
 @Serializable
 data class ProtonServerStatus(
     val name: String = "",
     val country: String = "",
-    val load: Int = 0
+    val entry: String = "",
+    val load: Int = 0,
 )
 
 /**
@@ -70,14 +81,20 @@ object ProtonBridge : ProtonStatusReceiver {
   val favorites: StateFlow<Set<String>> = _favorites
   private val _servers = MutableStateFlow<List<ProtonServer>>(emptyList())
   val servers: StateFlow<List<ProtonServer>> = _servers
+  private val _entries = MutableStateFlow<List<ProtonEntry>>(emptyList())
+  val entries: StateFlow<List<ProtonEntry>> = _entries
 
-  // Country code marked to auto-connect when the VPN starts ("" = off).
-  private val _autoConnectCountry = MutableStateFlow("")
-  val autoConnectCountry: StateFlow<String> = _autoConnectCountry
+  // Exit and Secure Core entry country to auto-connect to when the VPN starts. The first is empty
+  // when auto-connect is off, the second for a direct connection.
+  private val _autoConnect = MutableStateFlow("" to "")
+  val autoConnect: StateFlow<Pair<String, String>> = _autoConnect
 
   // Connected server name + (connect-time) load %, and the latest ping result.
   private val _connectedServerName = MutableStateFlow("")
   val connectedServerName: StateFlow<String> = _connectedServerName
+  // Exit and Secure Core entry country of the connected server; entry is empty when direct.
+  private val _connectedRoute = MutableStateFlow("" to "")
+  val connectedRoute: StateFlow<Pair<String, String>> = _connectedRoute
   private val _connectedLoad = MutableStateFlow(0)
   val connectedLoad: StateFlow<Int> = _connectedLoad
   private val _pingResult = MutableStateFlow("")
@@ -137,37 +154,52 @@ object ProtonBridge : ProtonStatusReceiver {
     }
   }
 
-  // --- Auto-connect country (persisted in Go; armed per-country in the picker) ---
+  // --- Auto-connect (persisted in Go; armed per country or route in the pickers) ---
 
   fun loadAutoConnect() {
-    _autoConnectCountry.value =
+    _autoConnect.value =
         try {
-          Libtailscale.protonGetAutoConnectCountry()
+          Libtailscale.protonGetAutoConnectCountry() to Libtailscale.protonGetAutoConnectEntry()
         } catch (e: Exception) {
-          ""
+          "" to ""
         }
   }
 
-  fun setAutoConnect(code: String) {
+  fun setAutoConnect(code: String, entryCode: String) {
     try {
-      Libtailscale.protonSetAutoConnectCountry(code)
-      _autoConnectCountry.value = code
+      Libtailscale.protonSetAutoConnect(code, entryCode)
+      _autoConnect.value = code to entryCode
     } catch (e: Exception) {
       // best effort
     }
   }
 
-  /** Marks code for auto-connect, or clears it if it's already the marked one. */
-  fun toggleAutoConnect(code: String) {
-    setAutoConnect(if (_autoConnectCountry.value == code) "" else code)
+  /** Marks a route for auto-connect, or turns it off if it's already the marked one. */
+  fun toggleAutoConnect(code: String, entryCode: String) {
+    if (_autoConnect.value == code to entryCode) setAutoConnect("", "")
+    else setAutoConnect(code, entryCode)
   }
 
-  // --- Individual servers in a country ---
+  // --- Routes to a country, and individual servers ---
 
-  fun loadServers(countryCode: String) {
+  fun loadEntries(countryCode: String) {
+    _entries.value = emptyList() // Don't offer the previous country's routes meanwhile.
     _busy.value = true
     try {
-      val raw = Libtailscale.protonListServers(countryCode)
+      _entries.value =
+          json.decodeFromString<List<ProtonEntry>>(Libtailscale.protonListEntries(countryCode))
+    } catch (e: Exception) {
+      _error.value = "Couldn't load servers: ${e.message}"
+    } finally {
+      _busy.value = false
+    }
+  }
+
+  fun loadServers(countryCode: String, entryCode: String) {
+    _servers.value = emptyList()
+    _busy.value = true
+    try {
+      val raw = Libtailscale.protonListServers(countryCode, entryCode)
       _servers.value = json.decodeFromString<List<ProtonServer>>(raw)
     } catch (e: Exception) {
       _servers.value = emptyList()
@@ -222,8 +254,10 @@ object ProtonBridge : ProtonStatusReceiver {
       if (info.name != _connectedServerName.value) _pingResult.value = ""
       _connectedServerName.value = info.name
       _connectedLoad.value = info.load
+      _connectedRoute.value = info.country to info.entry
     } catch (e: Exception) {
       _connectedServerName.value = ""
+      _connectedRoute.value = "" to ""
       _connectedLoad.value = 0
     }
   }
@@ -425,12 +459,13 @@ object ProtonBridge : ProtonStatusReceiver {
     }
   }
 
-  fun connectCountry(code: String) {
+  /** Connects to the fastest server in [code], directly or through Secure Core in [entryCode]. */
+  fun connectCountry(code: String, entryCode: String = "") {
     _error.value = null
     _state.value = "Connecting"
     _connectedCountry.value = code
     try {
-      Libtailscale.protonConnectCountry(code)
+      Libtailscale.protonConnectVia(code, entryCode)
     } catch (e: Exception) {
       _state.value = "Disconnected"
       _connectedCountry.value = ""
@@ -504,8 +539,10 @@ class ProtonViewModel : ViewModel() {
   val connectedCountry: StateFlow<String> = ProtonBridge.connectedCountry
   val favorites: StateFlow<Set<String>> = ProtonBridge.favorites
   val servers: StateFlow<List<ProtonServer>> = ProtonBridge.servers
-  val autoConnectCountry: StateFlow<String> = ProtonBridge.autoConnectCountry
+  val entries: StateFlow<List<ProtonEntry>> = ProtonBridge.entries
+  val autoConnect: StateFlow<Pair<String, String>> = ProtonBridge.autoConnect
   val connectedServerName: StateFlow<String> = ProtonBridge.connectedServerName
+  val connectedRoute: StateFlow<Pair<String, String>> = ProtonBridge.connectedRoute
   val connectedLoad: StateFlow<Int> = ProtonBridge.connectedLoad
   val pingResult: StateFlow<String> = ProtonBridge.pingResult
 
@@ -547,8 +584,8 @@ class ProtonViewModel : ViewModel() {
     viewModelScope.launch(Dispatchers.IO) { ProtonBridge.loadCountries() }
   }
 
-  fun connectCountry(code: String) {
-    viewModelScope.launch(Dispatchers.IO) { ProtonBridge.connectCountry(code) }
+  fun connectCountry(code: String, entryCode: String = "") {
+    viewModelScope.launch(Dispatchers.IO) { ProtonBridge.connectCountry(code, entryCode) }
     clearTailscaleExitNode()
   }
 
@@ -561,12 +598,16 @@ class ProtonViewModel : ViewModel() {
     viewModelScope.launch(Dispatchers.IO) { ProtonBridge.toggleFavorite(code) }
   }
 
-  fun toggleAutoConnect(code: String) {
-    viewModelScope.launch(Dispatchers.IO) { ProtonBridge.toggleAutoConnect(code) }
+  fun toggleAutoConnect(code: String, entryCode: String) {
+    viewModelScope.launch(Dispatchers.IO) { ProtonBridge.toggleAutoConnect(code, entryCode) }
   }
 
-  fun loadServers(countryCode: String) {
-    viewModelScope.launch(Dispatchers.IO) { ProtonBridge.loadServers(countryCode) }
+  fun loadEntries(countryCode: String) {
+    viewModelScope.launch(Dispatchers.IO) { ProtonBridge.loadEntries(countryCode) }
+  }
+
+  fun loadServers(countryCode: String, entryCode: String) {
+    viewModelScope.launch(Dispatchers.IO) { ProtonBridge.loadServers(countryCode, entryCode) }
   }
 
   fun fastestOverall() {

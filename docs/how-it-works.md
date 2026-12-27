@@ -44,6 +44,16 @@ Country lists, server lists and connection selection share an immutable,
 account-scoped server snapshot for up to five minutes. Concurrent misses share
 one request; expired data and failed refreshes are not silently reused.
 
+Servers in one country are grouped by route: normal servers, or Secure Core
+servers by the country where traffic enters Proton's network. A country with
+Secure Core servers gets an extra step in the location menu. The fastest server
+in a country or overall is always a normal server, never Secure Core or Tor.
+Auto-connect and the Quick Settings tile use normal servers too, unless
+auto-connect is set to a Secure Core route; if that entry country is unavailable,
+they use another one. *Fastest in country* keeps the route of the current
+connection. Reconnecting prefers the same route. A Secure Core connection
+can move to another entry country, but not to a normal server.
+
 ## IPv4 and IPv6
 
 IPv4 NAT respects fragment offsets (including tiny TCP fragments), UDP disabled

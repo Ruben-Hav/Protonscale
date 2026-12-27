@@ -39,7 +39,9 @@ import kotlinx.serialization.Serializable
 
 @Serializable data object ProtonCountriesRoute
 
-@Serializable data class ProtonServersRoute(val countryCode: String)
+@Serializable data class ProtonEntriesRoute(val countryCode: String)
+
+@Serializable data class ProtonServersRoute(val countryCode: String, val entryCode: String = "")
 
 @Serializable data object AboutRoute
 

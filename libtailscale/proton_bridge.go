@@ -104,6 +104,7 @@ type protonManager struct {
 	// probe. All guarded by mu.
 	curLogicalID  string
 	curCountry    string
+	curRoute      protonRoute
 	curServerName string
 	curServerLoad int
 	curEntryIP    string
@@ -122,6 +123,13 @@ func (m *protonManager) currentConn() (logicalID, country string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.curLogicalID, m.curCountry
+}
+
+// currentRoute returns how the connected server is reached.
+func (m *protonManager) currentRoute() protonRoute {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.curRoute
 }
 
 // currentServerInfo returns the connected server's display name, exit country,
@@ -155,6 +163,7 @@ func (m *protonManager) clearCurrentConn() {
 	}
 	m.curLogicalID = ""
 	m.curCountry = ""
+	m.curRoute = protonRoute{}
 	m.curServerName = ""
 	m.curServerLoad = 0
 	m.curEntryIP = ""
@@ -181,6 +190,7 @@ type protonConnectParams struct {
 	// the connected-server UI.
 	logicalID  string
 	country    string
+	route      protonRoute
 	serverName string
 	serverLoad int
 
@@ -429,6 +439,7 @@ func (b *backend) protonConnect(p protonConnectParams) (err error) {
 	protonMgr.cfg = cfg
 	protonMgr.curLogicalID = p.logicalID
 	protonMgr.curCountry = p.country
+	protonMgr.curRoute = p.route
 	protonMgr.curServerName = p.serverName
 	protonMgr.curServerLoad = p.serverLoad
 	protonMgr.curEntryIP = hostOnly(p.endpoint)

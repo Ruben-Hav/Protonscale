@@ -13,7 +13,9 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"math"
+	"slices"
 	"sort"
 	"time"
 )
@@ -96,6 +98,8 @@ type countryInfo struct {
 	Code    string `json:"code"`
 	MinTier int    `json:"minTier"`
 	Count   int    `json:"count"`
+	// SecureCore is how many of them are Secure Core servers.
+	SecureCore int `json:"secureCore"`
 }
 
 // ProtonListCountries fetches the server list and returns a JSON array of the
@@ -117,6 +121,9 @@ func ProtonListCountries() (string, error) {
 			byCC[ls.ExitCountry] = ci
 		}
 		ci.Count++
+		if ls.route().entry != "" {
+			ci.SecureCore++
+		}
 		if ls.Tier < ci.MinTier {
 			ci.MinTier = ls.Tier
 		}
@@ -133,20 +140,30 @@ func ProtonListCountries() (string, error) {
 	return string(b), nil
 }
 
-// ProtonConnectCountry auto-picks the fastest server in countryCode and connects.
+// ProtonConnectCountry auto-picks the fastest normal server in countryCode and
+// connects.
 func ProtonConnectCountry(countryCode string) error {
+	return ProtonConnectVia(countryCode, "")
+}
+
+// ProtonConnectVia connects to the fastest server in countryCode that is entered
+// through entryCountry (Secure Core), or directly when that is empty.
+func ProtonConnectVia(countryCode, entryCountry string) error {
 	return runProtonConnect(func(attempt *protonConnectAttempt) error {
-		return protonConnectCountry(attempt, countryCode)
+		return protonConnectVia(attempt, countryCode, protonRoute{entry: entryCountry})
 	})
 }
 
-func protonConnectCountry(attempt *protonConnectAttempt, countryCode string) error {
+func protonConnectVia(attempt *protonConnectAttempt, countryCode string, route protonRoute) error {
 	logicals, maxTier, err := protonLogicals()
 	if err != nil {
 		return err
 	}
-	ls, dom := pickServer(logicals, countryCode, maxTier)
+	ls, dom := pickServer(logicals, countryCode, route, maxTier)
 	if dom == nil {
+		if route.entry != "" {
+			return fmt.Errorf("proton: no available server in %s via %s", countryCode, route.entry)
+		}
 		return fmt.Errorf("proton: no available server in %s", countryCode)
 	}
 	return connectToLogical(attempt, ls, dom)
@@ -198,7 +215,7 @@ func protonFastestOverall(attempt *protonConnectAttempt) error {
 	}
 	curLogicalID, _ := protonMgr.currentConn()
 	ls, dom := pickBest(logicals, maxTier, func(l *logicalServer) bool {
-		return l.ExitCountry != ""
+		return l.ExitCountry != "" && l.route() == protonRoute{}
 	})
 	if dom == nil {
 		return errors.New("proton: no server available")
@@ -216,8 +233,8 @@ func protonFastestOverall(attempt *protonConnectAttempt) error {
 }
 
 // ProtonFastestInCountry connects to the fastest server within the country you
-// are currently connected to (the "Fastest in country" action; also the QS
-// tile). No-op if already on it.
+// are currently connected to (the "Fastest in country" action), keeping the
+// Secure Core entry country. No-op if already on it.
 func ProtonFastestInCountry() error {
 	return runProtonConnect(protonFastestInCountry)
 }
@@ -231,8 +248,9 @@ func protonFastestInCountry(attempt *protonConnectAttempt) error {
 	if err != nil {
 		return err
 	}
+	route := protonMgr.currentRoute()
 	ls, dom := pickBest(logicals, maxTier, func(l *logicalServer) bool {
-		return l.ExitCountry == curCountry
+		return l.ExitCountry == curCountry && l.route() == route
 	})
 	if dom == nil {
 		return fmt.Errorf("proton: no server available in %s", curCountry)
@@ -251,8 +269,8 @@ func protonFastestInCountry(attempt *protonConnectAttempt) error {
 
 // ProtonConnectFresh connects Proton to the fastest server, preferring one that
 // isn't the server we were last on (a fresh IP each time the Exit-node tile is
-// toggled on). It stays within the armed auto-connect country if one is set,
-// otherwise picks the fastest server anywhere.
+// toggled on). It stays on the armed auto-connect route if one is set,
+// otherwise picks the fastest normal server anywhere.
 func ProtonConnectFresh() error {
 	return runProtonConnect(protonConnectFresh)
 }
@@ -262,22 +280,8 @@ func protonConnectFresh(attempt *protonConnectAttempt) error {
 	if err != nil {
 		return err
 	}
-	country := ProtonGetAutoConnectCountry()
-	last := protonMgr.lastConnLogicalID()
-	inScope := func(l *logicalServer) bool {
-		if country != "" {
-			return l.ExitCountry == country
-		}
-		return l.ExitCountry != ""
-	}
-	// First try to land on a different server than last time.
-	ls, dom := pickBest(logicals, maxTier, func(l *logicalServer) bool {
-		return l.ID != last && inScope(l)
-	})
-	if dom == nil {
-		// Only the previous server qualifies (or it's the sole option) — allow it.
-		ls, dom = pickBest(logicals, maxTier, inScope)
-	}
+	country, route := protonAutoConnectRoute()
+	ls, dom := pickFreshServer(logicals, maxTier, country, route, protonMgr.lastConnLogicalID())
 	if dom == nil {
 		if country != "" {
 			return fmt.Errorf("proton: no available server in %s", country)
@@ -288,14 +292,33 @@ func protonConnectFresh(attempt *protonConnectAttempt) error {
 	return connectToLogical(attempt, ls, dom)
 }
 
-// ProtonCurrentServer returns the connected server as JSON {name, country, load}
+// pickFreshServer picks the fastest server on a route to country (anywhere when
+// that is empty), and only returns to the last one if there is no other.
+func pickFreshServer(logicals *logicalsResp, maxTier int, country string, route protonRoute, last string) (ls *logicalServer, dom *connectingDomain) {
+	for _, accept := range []func(*logicalServer) bool{
+		func(l *logicalServer) bool { return l.route() == route && l.ID != last },
+		func(l *logicalServer) bool { return l.route() == route },
+		// Secure Core: another entry country, rather than no VPN at all.
+		func(l *logicalServer) bool { return l.route().sameKind(route) },
+	} {
+		ls, dom = pickBest(logicals, maxTier, func(l *logicalServer) bool {
+			return l.ExitCountry != "" && (country == "" || l.ExitCountry == country) && accept(l)
+		})
+		if dom != nil {
+			break
+		}
+	}
+	return ls, dom
+}
+
+// ProtonCurrentServer returns the connected server as JSON {name, country, entry, load}
 // ("{}" when not connected), for the UI's connected-server status line.
 func ProtonCurrentServer() string {
 	name, country, load := protonMgr.currentServerInfo()
 	if name == "" {
 		return "{}"
 	}
-	b, err := json.Marshal(map[string]any{"name": name, "country": country, "load": load})
+	b, err := json.Marshal(map[string]any{"name": name, "country": country, "entry": protonMgr.currentRoute().entry, "load": load})
 	if err != nil {
 		return "{}"
 	}
@@ -309,11 +332,45 @@ type serverInfo struct {
 	City string `json:"city"`
 	Load int    `json:"load"`
 	Tier int    `json:"tier"`
+	Tor  bool   `json:"tor"`
+}
+
+// entryInfo is one way to reach a country, returned to the UI as JSON.
+type entryInfo struct {
+	Entry string `json:"entry"` // "" for normal servers
+	Count int    `json:"count"`
+}
+
+// ProtonListEntries returns a JSON array of the ways to reach countryCode within
+// the user's tier: normal servers first, then the Secure Core entry countries.
+func ProtonListEntries(countryCode string) (string, error) {
+	logicals, maxTier, err := protonLogicals()
+	if err != nil {
+		return "", err
+	}
+	counts := map[string]int{}
+	for i := range logicals.LogicalServers {
+		ls := &logicals.LogicalServers[i]
+		if ls.Status == 1 && ls.ExitCountry == countryCode && ls.Tier <= maxTier {
+			counts[ls.route().entry]++
+		}
+	}
+	out := make([]entryInfo, 0, len(counts))
+	for _, entry := range slices.Sorted(maps.Keys(counts)) {
+		out = append(out, entryInfo{Entry: entry, Count: counts[entry]})
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
 }
 
 // ProtonListServers returns a JSON array of the individual servers in
-// countryCode (within the user's tier), sorted fastest-first by Score.
-func ProtonListServers(countryCode string) (string, error) {
+// countryCode (within the user's tier), sorted fastest-first by Score. It lists
+// the Secure Core servers entered through entryCountry, or the others when that
+// is empty.
+func ProtonListServers(countryCode, entryCountry string) (string, error) {
 	logicals, maxTier, err := protonLogicals()
 	if err != nil {
 		return "", err
@@ -321,7 +378,7 @@ func ProtonListServers(countryCode string) (string, error) {
 	var picked []*logicalServer
 	for i := range logicals.LogicalServers {
 		ls := &logicals.LogicalServers[i]
-		if ls.Status != 1 || ls.ExitCountry != countryCode || ls.Tier > maxTier {
+		if ls.Status != 1 || ls.ExitCountry != countryCode || ls.Tier > maxTier || ls.route().entry != entryCountry {
 			continue
 		}
 		picked = append(picked, ls)
@@ -334,7 +391,7 @@ func ProtonListServers(countryCode string) (string, error) {
 	})
 	out := make([]serverInfo, 0, len(picked))
 	for _, ls := range picked {
-		out = append(out, serverInfo{ID: ls.ID, Name: ls.Name, City: ls.City, Load: ls.Load, Tier: ls.Tier})
+		out = append(out, serverInfo{ID: ls.ID, Name: ls.Name, City: ls.City, Load: ls.Load, Tier: ls.Tier, Tor: ls.route().tor})
 	}
 	b, err := json.Marshal(out)
 	if err != nil {
@@ -400,6 +457,7 @@ func connectToLogical(attempt *protonConnectAttempt, ls *logicalServer, dom *con
 			clientAddresses:       protonClientAddresses(ls.Features),
 			logicalID:             ls.ID,
 			country:               ls.ExitCountry,
+			route:                 ls.route(),
 			serverName:            ls.Name,
 			serverLoad:            ls.Load,
 		},
@@ -446,9 +504,9 @@ func pickBest(logicals *logicalsResp, maxTier int, accept func(*logicalServer) b
 // pickServer auto-selects the fastest enabled logical in countryCode (Proton's
 // Score is the load-balancing metric, lower = faster/least-loaded, the same
 // signal Proton's own "fastest" picker uses); the per-region auto-pick.
-func pickServer(logicals *logicalsResp, countryCode string, maxTier int) (*logicalServer, *connectingDomain) {
+func pickServer(logicals *logicalsResp, countryCode string, route protonRoute, maxTier int) (*logicalServer, *connectingDomain) {
 	ls, dom := pickBest(logicals, maxTier, func(l *logicalServer) bool {
-		return l.ExitCountry == countryCode
+		return l.ExitCountry == countryCode && l.route() == route
 	})
 	if ls != nil {
 		log.Printf("proton: auto-picked %s in %s (score=%.2f load=%d tier=%d)",

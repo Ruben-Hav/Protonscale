@@ -45,6 +45,7 @@ type fakeProtonServer struct {
 	t       *testing.T
 	id      string
 	country string
+	entry   string // Secure Core
 	ip      string
 	score   float64
 	private string
@@ -145,14 +146,22 @@ func (r *recoveryRecorder) saw(state string) bool {
 type recoveryContext struct {
 	AppContext
 	network atomic.Value
+	prefs   sync.Map
 }
 
 func (c *recoveryContext) GetUnderlyingNetworkInfo() string {
 	return fmt.Sprintf(`{"key":%q,"ipv4":false}`, c.network.Load())
 }
-func (c *recoveryContext) WaitForVPNNetworkReady(int) bool        { return true }
-func (c *recoveryContext) EncryptToPref(string, string) error     { return nil }
-func (c *recoveryContext) DecryptFromPref(string) (string, error) { return "", nil }
+func (c *recoveryContext) WaitForVPNNetworkReady(int) bool { return true }
+func (c *recoveryContext) EncryptToPref(key, value string) error {
+	c.prefs.Store(key, value)
+	return nil
+}
+func (c *recoveryContext) DecryptFromPref(key string) (string, error) {
+	value, _ := c.prefs.Load(key)
+	s, _ := value.(string)
+	return s, nil
+}
 
 type recoveryHarness struct {
 	t       *testing.T
@@ -290,11 +299,15 @@ func (h *recoveryHarness) api(req *http.Request) (*http.Response, error) {
 	if strings.HasPrefix(req.URL.Path, "/vpn/v1/logicals") {
 		var list []map[string]any
 		for _, s := range h.servers {
+			features := 0
+			if s.entry != "" {
+				features = protonFeatureSecureCore
+			}
 			raw, _ := hex.DecodeString(s.public)
 			var port int
 			fmt.Sscan(s.port, &port)
 			list = append(list, map[string]any{
-				"ID": s.id, "Name": s.id, "ExitCountry": s.country, "Tier": 2, "Score": s.score, "Status": 1,
+				"ID": s.id, "Name": s.id, "ExitCountry": s.country, "EntryCountry": s.entry, "Features": features, "Tier": 2, "Score": s.score, "Status": 1,
 				"Servers": []any{map[string]any{
 					"EntryIP": s.ip, "Domain": s.domain(), "Status": 1, "X25519PublicKey": base64.StdEncoding.EncodeToString(raw),
 					"EntryPerProtocol": map[string]any{"WireGuardUDP": map[string]any{"IPv4": s.ip, "Ports": []int{port}}},
@@ -713,6 +726,60 @@ func TestProtonRecoveryOnlyWhenPossible(t *testing.T) {
 	h.wait("the outage", 5*time.Second, func() bool { return !protonMgr.ready.Load() })
 	h.do(h.b.protonReadinessTimedOut)
 	h.wait("the disconnect", 5*time.Second, func() bool { return !protonMgr.enabled.Load() && h.seen.saw("Disconnected") })
+}
+
+// addSecureCore adds servers in NL that are slower than the normal ones. The way
+// through Switzerland is faster than the second server via Iceland.
+func (h *recoveryHarness) addSecureCore() {
+	for i, id := range []string{"IS-NL-1", "CH-NL-1", "IS-NL-2"} {
+		h.addServer(id, "NL", fmt.Sprintf("127.0.0.%d", 11+i), float64(10+i))
+		h.servers[id].entry = id[:2]
+	}
+}
+
+func TestProtonAutoConnectRoute(t *testing.T) {
+	h := newRecoveryHarness(t)
+	h.addSecureCore()
+	if ProtonSetAutoConnect("NL", "IS"); ProtonGetAutoConnectCountry() != "NL" || ProtonGetAutoConnectEntry() != "IS" {
+		t.Fatal("Secure Core route was not saved")
+	}
+	protonMaybeAutoConnect()
+	h.wait("auto-connect via Iceland", 10*time.Second, func() bool { return onServer("IS-NL-1") })
+	// The tile follows the same setting, but prefers a new server.
+	tileOffAndOn := func() {
+		t.Helper()
+		ProtonDisconnect()
+		h.wait("the disconnect", 5*time.Second, func() bool { return !protonMgr.enabled.Load() })
+		if err := ProtonConnectFresh(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tileOffAndOn()
+	h.wait("the other server via Iceland", 10*time.Second, func() bool { return onServer("IS-NL-2") })
+	if ProtonSetAutoConnect("NL", ""); ProtonGetAutoConnectCountry() != "NL" || ProtonGetAutoConnectEntry() != "" {
+		t.Fatal("direct route was not saved")
+	}
+	tileOffAndOn()
+	h.wait("a normal server", 10*time.Second, func() bool { return onServer("NL-1") })
+	if ProtonSetAutoConnect("", "IS"); ProtonGetAutoConnectCountry() != "" || ProtonGetAutoConnectEntry() != "" {
+		t.Error("auto-connect was not turned off")
+	}
+}
+
+func TestProtonRecoveryKeepsSecureCore(t *testing.T) {
+	h := newRecoveryHarness(t)
+	h.addSecureCore()
+	if err := ProtonConnectVia("NL", "IS"); err != nil {
+		t.Fatal(err)
+	}
+	h.wait("the first connection", 10*time.Second, func() bool { return onServer("IS-NL-1") && h.b.protonRecovery.established })
+	h.kill("IS-NL-1")
+	h.wait("the outage", 5*time.Second, func() bool { return !protonMgr.ready.Load() })
+	h.do(h.b.protonReadinessTimedOut)
+	h.wait("another server via Iceland", 10*time.Second, func() bool { return onServer("IS-NL-2") })
+	if info := ProtonCurrentServer(); !strings.Contains(info, `"entry":"IS"`) {
+		t.Errorf("status shows %s", info)
+	}
 }
 
 func TestProtonRecoveryServerChoice(t *testing.T) {

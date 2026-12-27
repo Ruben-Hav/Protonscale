@@ -26,22 +26,30 @@ import com.tailscale.ipn.ui.util.AndroidTVUtil.isAndroidTV
 import com.tailscale.ipn.ui.viewModel.ProtonViewModel
 
 /**
- * Lists the individual ProtonVPN servers in a single country (fastest first). Tapping one connects
- * to that specific server, overriding the country auto-pick.
+ * Lists the individual ProtonVPN servers in a single country (fastest first), either the direct
+ * ones or those behind the Secure Core country [entryCode]. Tapping one connects to that specific
+ * server, overriding the auto-pick.
  */
 @Composable
 fun ProtonServerPickerView(
     countryCode: String,
-    backToCountries: () -> Unit,
+    entryCode: String,
+    onBack: () -> Unit,
+    onConnect: () -> Unit,
     model: ProtonViewModel = viewModel()
 ) {
   val servers by model.servers.collectAsState()
   val busy by model.busy.collectAsState()
 
-  LaunchedEffect(countryCode) { model.loadServers(countryCode) }
+  LaunchedEffect(countryCode, entryCode) { model.loadServers(countryCode, entryCode) }
 
-  Scaffold(topBar = { Header(R.string.proton_choose_server, onBack = backToCountries, isTv = isAndroidTV()) }) {
-      innerPadding ->
+  Scaffold(
+      topBar = {
+        Header(
+            title = { Text(protonRouteName(countryCode, entryCode)) },
+            onBack = onBack,
+            isTv = isAndroidTV())
+      }) { innerPadding ->
     if (servers.isEmpty()) {
       Box(Modifier.padding(innerPadding).padding(24.dp).fillMaxWidth()) {
         Text(
@@ -55,11 +63,12 @@ fun ProtonServerPickerView(
               modifier =
                   Modifier.clickable {
                     model.connectServer(server.id, countryCode)
-                    backToCountries()
+                    onConnect()
                   },
               headlineContent = { Text(server.name) },
               supportingContent = {
-                Text(stringResource(R.string.proton_server_load, server.load))
+                val load = stringResource(R.string.proton_server_load, server.load)
+                Text(if (server.tor) "Tor · $load" else load)
               })
           HorizontalDivider()
         }

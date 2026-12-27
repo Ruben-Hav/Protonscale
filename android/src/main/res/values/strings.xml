@@ -347,6 +347,11 @@
     <string name="proton_exit_connecting">ProtonVPN (connecting…)</string>
     <string name="proton_choose_server">Choose server</string>
     <string name="proton_view_servers">View servers</string>
+    <string name="proton_entry_direct">Direct</string>
+    <string name="proton_entry_via">Via %1$s</string>
+    <string name="proton_route_via">%1$s via %2$s</string>
+    <string name="proton_secure_core">Secure Core</string>
+    <string name="proton_secure_core_hint">Secure Core sends your traffic through an extra Proton server in another country first. This hides your address better, but is slower.</string>
     <string name="proton_server_load">Load %1$d%%</string>
     <string name="proton_fastest_in_country">Fastest in country</string>
     <string name="proton_fastest_overall">Fastest overall</string>
@@ -357,10 +362,10 @@
     <string name="proton_tile_inactive">Tap to connect</string>
     <string name="proton_tile_switching">Switching to fastest server…</string>
     <string name="proton_autoconnect_title">Auto-connect on start</string>
-    <string name="proton_autoconnect_off_hint">Off. In Choose country, tap ▶ next to a country to connect it automatically when the VPN starts.</string>
+    <string name="proton_autoconnect_off_hint">Off. In Choose country, tap ▷ next to a country or route to connect it automatically when the VPN starts.</string>
     <string name="proton_autoconnect_clear">Turn off</string>
-    <string name="proton_autoconnect_mark">Auto-connect to this country on start</string>
     <string name="proton_autoconnect_badge">Auto-connect</string>
+    <string name="proton_autoconnect_badge_via">Auto-connect via %1$s</string>
     <string name="your_current_selection_will_be_cleared">Your current selection will be cleared.</string>
     <string name="filter_apps_allowed_to_access_tailscale">Filter what apps are allowed to access Tailscale.</string>
     <string name="selected_apps_will_access_the_internet_directly_without_using_tailscale">Apps you select will access the internet without using Tailscale.</string>
