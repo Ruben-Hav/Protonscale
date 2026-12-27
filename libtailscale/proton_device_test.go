@@ -161,7 +161,8 @@ func TestProtonDeviceReconnect(t *testing.T) {
 			if err := client.dev.IpcSet("public_key=" + serverPublic + "\npersistent_keepalive_interval=0\npersistent_keepalive_interval=25\n"); err != nil {
 				t.Fatal(err)
 			}
-			if err := client.waitForHandshake(5 * time.Second); err != nil {
+			// The first reply can go to the previous endpoint. WireGuard retries after 5 s.
+			if err := client.waitForHandshake(12 * time.Second); err != nil {
 				t.Fatal(err)
 			}
 			client.Close()
