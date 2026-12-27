@@ -1,292 +1,115 @@
-# Tailscale Android Client
+# Protonscale
 
-## Protonscale fork
+Tailscale and Proton VPN in one Android app.
 
-This fork combines Tailscale and Proton VPN in a single Android VPN service.
-The current base is stable Tailscale Android 1.106.8, with Proton API compatibility
-version 5.22.38.0. Proton's shared Go library is pinned in `go.mod`.
+Android can only run one VPN app at a time, so normally you have to choose between
+reaching your own devices with Tailscale and browsing through Proton VPN.
+Protonscale does both at once, in a single VPN connection:
 
-VPN Accelerator is enabled by default for account-based Proton connections.
-The switch on the Proton VPN screen saves the setting for the next connection;
-disconnect and reconnect Proton VPN after changing it. The client explicitly
-requests Proton's `SplitTCP` certificate feature while retaining WireGuard UDP.
-Imported WireGuard configurations keep their original server-side settings.
+| Traffic | Goes through |
+|---|---|
+| Your own devices, subnet routes and other tailnet addresses | Tailscale |
+| Everything else | Proton VPN, in the country you pick |
 
-Account connections authenticate the in-tunnel local agent using Proton's CA
-bundle and the selected server's certificate name. Forwarding waits for the
-server to acknowledge the requested `split-tcp` value. Connected is then
-published after Android's VPN validation signal, with a bounded 500 ms wait.
-The reserved control host/port is `10.2.0.1:65432`; other application ports still
-follow overlapping tailnet subnet routes. Retired-agent callbacks cannot change
-a replacement connection or bypass disconnect route restoration.
+> [!IMPORTANT]
+> Protonscale is an independent, unofficial project. It is not made, supported or
+> approved by Tailscale or Proton. It signs in the way Proton's own Android app
+> does, which Proton doesn't officially support for other apps. It can stop
+> working at any time, and you use it at your own risk.
 
-An established account connection that stops working is replaced automatically
-(`libtailscale/proton_recovery.go`): with a new key and certificate, on another
-machine in the same country, retrying after 2 seconds up to 5 minutes until it
-works or the user disconnects. Non-tailnet traffic stays blocked meanwhile. This
-starts when the agent is not ready for 30 seconds, gives up, or the server does
-not answer. Screen-on, leaving Doze and a 30-second timer check the age of the
-WireGuard session, because WireGuard's own timers stop while the phone sleeps;
-a stale session is renegotiated at once. Deadlines pause without a network, and
-certificates are renewed 5 minutes before they expire. A first connection that
-never worked, an imported configuration and a logged-out account are not
-replaced. Any connect or disconnect action overrides the recovery.
+## Features
 
-Country lists, server lists and connection selection share an immutable,
-account-scoped server snapshot for up to five minutes. Concurrent misses share
-one request; expired data and failed refreshes are not silently reused.
+- **Sign in with your Proton account**, including two-factor codes, or paste a
+  WireGuard `.conf` file from the Proton dashboard.
+- **Choose a country or server**, or take the fastest one. The list shows how busy
+  each server is.
+- **Reconnects by itself.** If a server stops responding, or the connection died
+  while your phone was asleep, the app renews it or switches to another server in
+  the same country.
+- **Blocks instead of leaking.** While it reconnects, traffic outside your tailnet
+  stays blocked. Tailscale keeps working.
+- **Quick Settings tile** to turn Proton on and off without opening the app.
+- **Auto-connect** to a country of your choice when the VPN starts.
+- **VPN Accelerator and custom DNS**, plus IPv6 on Proton servers that support it.
 
-IPv4 NAT respects fragment offsets (including tiny TCP fragments), UDP disabled
-checksums and quoted ICMP errors. Quoted IP/transport checksums are translated
-for socket matching and path-MTU errors, including IPv4 options and short quotes.
+Tailscale's own features are still there. The current version is based on
+Tailscale for Android 1.106.8.
 
-Account-based connections use Proton's IPv6 client address when the selected
-server advertises IPv6 support. IPv4-only servers return local ICMPv6 no-route
-errors, allowing clients to fall back promptly while IPv6 remains captured.
-IPv6 translation handles extension headers and quoted ICMPv6 path-MTU errors.
+## Good to know
 
-When the physical network has IPv4 but both independent IPv6 reachability
-probes fail, tailnet-only mode returns immediate errors for public IPv6 instead
-of allowing long TCP timeouts after Proton disconnects. Working physical IPv6,
-tailnet/subnet routes, and IPv6 exit nodes retain their routes. Probes use
-protected, network-bound TCP connections, run on network changes/disconnect,
-and retry failed paths every three minutes while the VPN service is active.
+- You need a Tailscale account, a Proton account and a 64-bit phone with
+  Android 8.0 or newer.
+- Protonscale installs next to the official Tailscale app and shows up in your
+  tailnet as a separate device. Only one of the two can be connected at a time.
+- Use either Proton or a Tailscale exit node for your internet traffic, not both.
+- Blocking and automatic reconnecting start once a Proton account connection has
+  worked. If the very first attempt fails, or auto-connect fails when the VPN
+  starts, your traffic uses your normal internet connection. Check that the app
+  says *Connected* if that matters to you.
+- Connections from a `.conf` file don't switch to another server by themselves.
 
-Proton's WireGuard sockets disable UDP GRO. The pinned wireguard-go enables it on
-Android but cannot split merged reads there, so bursts would fail decryption and
-downloads would fall to a few KB/s. Logcat reports any recurrence as
-`proton: oversized WireGuard read`.
+**Your login:** your Proton password goes only to Proton's sign-in and is not
+stored. The app keeps the resulting session on your phone, in Android's encrypted
+storage. Protonscale has no servers of its own.
 
-Build the debug APK for ARM64 phones and x86-64 emulators with Docker Desktop:
+## Install
 
-```powershell
-.\proton-build.ps1 apk
-```
+There is no ready-made download yet, so you build the app yourself. On Windows you
+only need [Docker Desktop](https://www.docker.com/products/docker-desktop/),
+because the build tools run inside a container.
 
-The result is `tailscale-debug.apk`, package `com.tailscale.ipn.debug`, named
-Protonscale. Builds explicitly use `.android-docker/debug.keystore`. Retain that
-file: a different key prevents updating an existing installation in place.
-The key and generated APKs are ignored by Git.
+1. Get the code:
 
-Run the focused routing and WireGuard reconnect tests inside the build environment:
+   ```powershell
+   git clone https://github.com/Ruben-Hav/protonscale.git
+   cd protonscale
+   ```
+
+2. Start Docker Desktop, then build. The first time takes a while because it
+   downloads the Android tools.
+
+   ```powershell
+   .\proton-build.ps1 apk
+   ```
+
+3. Copy `tailscale-debug.apk` to your phone and open it, or install it over USB:
+
+   ```powershell
+   adb install -r tailscale-debug.apk
+   ```
+
+4. Open Protonscale and sign in to Tailscale. Then go to **Settings > ProtonVPN**
+   to sign in to Proton and choose a country.
+
+**Keep `.android-docker/debug.keystore` safe and private.** It is the key your app
+is signed with. Without it you can't update the app, only remove and reinstall it.
+Git ignores the file, so it is never uploaded.
+
+## Development
+
+- [How it works](docs/how-it-works.md): connecting, reconnecting, routing, and
+  taking over new Tailscale releases.
+- [Diagnostics](integration/proton-diagnostics/README.md): connectivity checks and
+  profiling on an emulator.
+- [Tailscale's Android README](https://github.com/tailscale/tailscale-android#readme):
+  building without Docker, Android Studio and code formatting.
+
+Run the tests inside the build environment. The second command needs an emulator
+or phone connected through ADB, and leaves your app data and logins alone:
 
 ```sh
 bash scripts/test-proton-device.sh
-```
-
-Run the native certificate/API, saved-setting and agent-readiness tests against
-an Android emulator/device accessible to ADB from the build environment. This
-standalone test binary uses mocked HTTP/preferences and leaves VPN app data and
-saved logins alone:
-
-```sh
 ANDROID_SERIAL=emulator-5554 bash scripts/test-proton-accelerator.sh
 ```
 
-The Proton packet queue reuses buffers up to 2 KiB and returns them after the
-WireGuard slab copy, a queue drop, or tunnel close. Larger packets use an
-unpooled fallback. Packet log formatting runs only when a message is emitted.
-
-Benchmark the queue handoff without an account or a running VPN:
-
-```sh
-./tool/go test -run '^$' -bench BenchmarkProton -benchmem \
-  libtailscale/proton_split.go libtailscale/proton_nat.go \
-  libtailscale/proton_trace_disabled.go libtailscale/proton_ipv6.go \
-  libtailscale/proton_underlay_probe.go \
-  libtailscale/proton_perf_test.go
-```
-
-`BenchmarkProtonForward` reports one packet per operation;
-`BenchmarkProtonPipeline` reports a batch of 64 packets exchanged by separate
-goroutines. These isolate queue/copy/logging overhead; use live transfers to
-measure whole-app performance.
-
-For headless connectivity checks and CPU/allocation/contention profiling using
-existing logins and a separate traffic-generator UID, see
-[the diagnostic harness](integration/proton-diagnostics/README.md).
-
-https://tailscale.com
-
-Private WireGuard® networks made easy
-
-## Overview
-
-This repository contains the open source Tailscale Android client.
-
-## Using
-
-#### Tailscale Packages
-
-The latest stable release APK can be obtained from the [Tailscale Packages Stable Track](https://pkgs.tailscale.com/stable/#android).
-
-Unstable releases can be obtained from the [Tailscale Packages Unstable Track](https://pkgs.tailscale.com/unstable/#android).
-
-These APKs include all supported platforms and architectures.  For installing compact APKs, Android TV, or if you want automatic updates, visit the [Google Play Store](https://play.google.com/store/apps/details?id=com.tailscale.ipn).
-
-#### Google Playstore
-
-[<img src="https://play.google.com/intl/en_us/badges/images/generic/en-play-badge.png"
-     alt="Get it on Google Play"
-     height="80">](https://play.google.com/store/apps/details?id=com.tailscale.ipn)
-
-Help us test new features and bug-fixes before they ship to all users! A [beta testing track](https://play.google.com/apps/testing/com.tailscale.ipn) is available on the Play Store. 
-
-#### Amazon Appstore
-
-The app can be downloaded from the [Amazon Appstore](https://www.amazon.com/dp/B0D38TRB3N) for Amazon Fire tablets and Fire TV devices.
-
-#### F-Droid
-
-The [F-Droid](https://f-droid.org/packages/com.tailscale.ipn/) project builds the source code in this repository and maintains independently-built APKs. Note that F-Droid builds are not released, updated, or verified by the Tailscale team.
-
-## Preparing a build environment
-
-There are several options for setting up a build environment. The Android Studio
-path is the most useful path for longer term development.
-
-In all cases you will need:
-
-- Go runtime
-- Android SDK
-- Android SDK components (`make androidsdk` will install them)
-
-### Android Studio
-
-1. Install a Go runtime (https://go.dev/dl/).
-2. Install Android Studio (https://developer.android.com/studio).
-3. Start Android Studio, from the Welcome screen select "More Actions" and "SDK Manager".
-4. In the SDK manager, select the "SDK Tools" tab and install the "Android SDK Command-line Tools (latest)".
-3. Run `make androidsdk` to install the necessary SDK components.
-
-If you would prefer to avoid Android Studio, you can also install an Android
-SDK. The makefile detects common paths, so `sudo apt install android-sdk` is
-sufficient on Debian / Ubuntu systems. To use an Android SDK installed in a
-non-standard location, set the `ANDROID_SDK_ROOT` environment variable to the
-path to the SDK.
-
-If you installed Android Studio the tools may not be in your path. To get the
-correct tool path, run `make androidpath` and export the provided path in your
-shell.
-
-#### Code Formatting
-
-The ktmft plugin on the default setting should be used to autoformat all Java, Kotlin
-and XML files in Android Studio.  Enable "Format on Save".
-
-### Docker
-
-If you wish to avoid installing software on your host system, a Docker based development strategy is available, you can build and start a shell with:
-
-```sh
-make docker-shell
-```
-
-Several other makefile recipes are available for setting up the proper build environment and running builds.
-
-Note that the docker makefile recipes s will preserve the image and remove container on completion.
-If changes are made to the build environment or toolchain, cached docker images may need to be rebuilt.
-The docker build image name is parameterized in the makefile and changing it provides a simple means to do this.
-
-### Nix
-
-If you have Nix 2.4 or later installed, a Nix development environment can
-be set up with:
-
-```sh
-alias nix='nix --extra-experimental-features "nix-command flakes"'
-nix develop
-```
-
-The flake provides host tools such as Java, `make`, `curl`, and `git`, and
-points the build at a repo-local Android SDK in `./android-sdk`. The SDK
-directory is ignored by Git and is reused across builds.
-
-On first use, install the Android SDK components:
-
-```sh
-make androidsdk
-```
-
-Then build normally:
-
-```sh
-make tailscale-debug
-```
-
-The debug APK is written to `./tailscale-debug.apk`.
-
-For one-shot commands without entering an interactive shell:
-
-```sh
-nix develop --command make androidsdk
-nix develop --command make tailscale-debug
-```
-
-For faster Kotlin-only iteration while avoiding the `gomobile bind` step:
-
-```sh
-nix develop --command bash -lc 'cd android && ./gradlew ktfmtCheck compileDebugKotlin'
-```
-
-  ## Integration tests
-    
-  In GitHub Actions, integration tests run automatically for pull requests that change relevant Android, Go, or build/test infrastructure code. They can also be triggered by adding the run-integration-test label to a pull request or manually through the Integration Test workflow. The UI smoke test runs as its own Smoke Test check on every pull request, and both checks also run three times a night on main.
-
-## Building
-
-```sh
-make apk
-make install
-```
-
-## Building a release
-
-Use `make tag_release` to stamp the Play Store version code, update the version
-name, and tag the current commit. The version code is derived from wall-clock
-time (minutes since the Unix epoch) at release time and committed into
-`android/build.gradle`, so it increases monotonically across all builds and
-branches while staying fixed for any given commit.
-
-We only guarantee to support the latest Go release and any Go beta or
-release candidate builds (currently Go 1.14) in module mode. It might
-work in earlier Go versions or in GOPATH mode, but we're making no
-effort to keep those working.
-
-## Developing on a Fire Stick TV
-
-On the Fire Stick:
-
-* Settings > My Fire TV > Developer Options > ADB Debugging > ON
-
-Then some useful commands:
-```
-adb connect 10.2.200.213:5555
-adb install -r tailscale-fdroid.apk
-adb shell am start -n com.tailscale.ipn/com.tailscale.ipn.MainActivity
-adb shell pm uninstall com.tailscale.ipn
-```
-
-## Bugs
-
-Please file any issues about this code or the hosted service on
-[the tailscale issue tracker](https://github.com/tailscale/tailscale/issues).
-
-## Contributing
-
-`under_construction.gif`
-
-PRs welcome, but we are still working out our contribution process and
-tooling.
-
-We require [Developer Certificate of
-Origin](https://en.wikipedia.org/wiki/Developer_Certificate_of_Origin)
-`Signed-off-by` lines in commits.
-
-## About Us
-
-We are [Tailscale](https://tailscale.com). See
-https://tailscale.com/company for more about us and what we're
-building.
-
-WireGuard is a registered trademark of Jason A. Donenfeld.
+## Licenses
+
+- Protonscale is based on
+  [tailscale-android](https://github.com/tailscale/tailscale-android), which is
+  available under the [BSD 3-Clause license](LICENSE).
+- It uses Proton's [go-vpn-lib](https://github.com/ProtonVPN/go-vpn-lib), which is
+  licensed under GPL-3.0. If you share a built app, you also have to follow the
+  GPL-3.0, which includes making the source code available.
+
+Tailscale is a trademark of Tailscale Inc. Proton and Proton VPN are trademarks of
+Proton AG. WireGuard is a registered trademark of Jason A. Donenfeld.
