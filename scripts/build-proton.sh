@@ -5,7 +5,12 @@ cd "$(dirname "$0")/.."
 export GOTOOLCHAIN=local
 export GOBIN="$PWD/android/build/go/bin"
 export PATH="$PWD/tool:$GOBIN:$PATH"
-mkdir -p "$GOBIN" android/libs .proton-build
+mkdir -p "$GOBIN" android/libs .proton-build .android-docker
+# Gradle signs with this key and does not create it. Never replace an existing one.
+if [[ ! -e .android-docker/debug.keystore ]]; then
+    keytool -genkeypair -keystore .android-docker/debug.keystore -storepass android -keypass android \
+        -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10950 -dname "CN=Android Debug,O=Android,C=US"
+fi
 ./tool/go run tailscale.com/cmd/mkversion > tailscale.version
 ./tool/go install golang.org/x/mobile/cmd/gomobile golang.org/x/mobile/cmd/gobind
 "$GOBIN/gomobile" bind -target "${PROTON_ANDROID_TARGETS:-android/arm64,android/amd64}" -androidapi 26 \

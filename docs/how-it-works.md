@@ -94,6 +94,26 @@ For headless connectivity checks and CPU/allocation/contention profiling using
 existing logins and a separate traffic-generator UID, see
 [the diagnostic harness](../integration/proton-diagnostics/README.md).
 
+## Making a release
+
+Push a tag with the next number:
+
+```sh
+git tag v627
+git push origin v627
+```
+
+[The release workflow](../.github/workflows/protonscale-release.yml) then tests,
+builds and signs the app and publishes it on the Releases page. The number becomes
+the Android version code, so it has to go up every time. Push only that tag: with
+`git push --tags` you would also upload all of Tailscale's tags.
+
+The signing key is stored in the repository secret `KEYSTORE_BASE64`. For a trial
+run without publishing, start the workflow by hand from the Actions tab.
+
+The workflow doesn't run the tests that need an emulator. Run
+`scripts/test-proton-accelerator.sh` yourself before tagging.
+
 ## Taking over a new Tailscale release
 
 Protonscale follows the stable release branches of

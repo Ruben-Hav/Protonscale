@@ -54,15 +54,25 @@ storage. Protonscale has no servers of its own.
 
 ## Install
 
-There is no ready-made download yet, so you build the app yourself. On Windows you
-only need [Docker Desktop](https://www.docker.com/products/docker-desktop/),
-because the build tools run inside a container.
+1. Download the newest APK from the
+   [Releases page](https://github.com/Ruben-Hav/Protonscale/releases) and open it on
+   your phone. Android may ask you to allow installs from your browser or file app.
+2. Open Protonscale and sign in to Tailscale. Then go to **Settings > ProtonVPN**
+   to sign in to Proton and choose a country.
+
+To update, download and open the newer APK. You stay signed in.
+
+### Build it yourself
+
+On Windows you only need
+[Docker Desktop](https://www.docker.com/products/docker-desktop/), because the build
+tools run inside a container.
 
 1. Get the code:
 
    ```powershell
-   git clone https://github.com/Ruben-Hav/protonscale.git
-   cd protonscale
+   git clone https://github.com/Ruben-Hav/Protonscale.git
+   cd Protonscale
    ```
 
 2. Start Docker Desktop, then build. The first time takes a while because it
@@ -78,17 +88,15 @@ because the build tools run inside a container.
    adb install -r tailscale-debug.apk
    ```
 
-4. Open Protonscale and sign in to Tailscale. Then go to **Settings > ProtonVPN**
-   to sign in to Proton and choose a country.
-
-**Keep `.android-docker/debug.keystore` safe and private.** It is the key your app
-is signed with. Without it you can't update the app, only remove and reinstall it.
-Git ignores the file, so it is never uploaded.
+The first build creates `.android-docker/debug.keystore`, the key your app is signed
+with. **Keep it safe and private.** Without it you can't update the app, only remove
+and reinstall it. Your key differs from the one used for the Releases page, so you
+can't update from one to the other. Git ignores the file, so it is never uploaded.
 
 ## Development
 
 - [How it works](docs/how-it-works.md): connecting, reconnecting, routing, and
-  taking over new Tailscale releases.
+  making a release and taking over new Tailscale releases.
 - [Diagnostics](integration/proton-diagnostics/README.md): connectivity checks and
   profiling on an emulator.
 - [Tailscale's Android README](https://github.com/tailscale/tailscale-android#readme):
