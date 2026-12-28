@@ -1,7 +1,8 @@
 # How Protonscale works
 
 Technical notes for people who want to change or debug the code. For what the app
-does and how to build it, see the [README](../README.md).
+does, see the [README](../README.md), and for building it, see
+[Build it yourself](building.md).
 
 Most of the Proton code is in `libtailscale/proton_*.go`. The screens are in
 `android/src/main/java/com/tailscale/ipn/ui/view/Proton*.kt`.
@@ -106,11 +107,11 @@ existing logins and a separate traffic-generator UID, see
 
 ## Making a release
 
-Push a tag with the next number:
+Push a tag with the next number, for example after v628:
 
 ```sh
-git tag v627
-git push origin v627
+git tag v629
+git push origin v629
 ```
 
 [The release workflow](../.github/workflows/protonscale-release.yml) then tests,
