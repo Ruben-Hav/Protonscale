@@ -8,6 +8,12 @@ Tailscale, while everything else goes through Proton VPN in the country you pick
 For Android 8 and newer. A few old or very cheap phones are 32-bit, and the app
 doesn't install on those.
 
+<p align="center">
+  <img src="docs/images/proton-6-connected.png" width="40%" alt="Home screen with Proton VPN connected to the Netherlands and two of your own devices below it">
+  &nbsp;
+  <img src="docs/images/country-list.png" width="40%" alt="List of countries to choose from, with the number of servers in each">
+</p>
+
 > [!IMPORTANT]
 > Protonscale is an unofficial project. It is not made, supported or approved by
 > Tailscale or Proton. It signs in the way Proton's own Android app does, which Proton
@@ -34,14 +40,16 @@ Tailscale app or the Proton VPN app.
 
 <table>
   <tr>
-    <td width="33%" valign="top"><b>1.</b> Android asks if Protonscale may set up a VPN connection. Tap <b>OK</b>.</td>
-    <td width="33%" valign="top"><b>2.</b> Your browser opens. If it doesn't, tap <b>Get Started</b> and then <b>Log in</b>.</td>
-    <td width="33%" valign="top"><b>3.</b> Log in, for example with your Google account. Confirm that you want to add your phone if Tailscale asks.</td>
+    <td width="50%" valign="top"><b>1.</b> Android asks if Protonscale may set up a VPN connection. Tap <b>OK</b>.</td>
+    <td width="50%" valign="top"><b>2.</b> Your browser opens. If it doesn't, tap <b>Get Started</b> and then <b>Log in</b>.</td>
   </tr>
   <tr>
-    <td><img src="docs/images/login-1-allow.png" alt="Android connection request with OK marked"></td>
-    <td><img src="docs/images/login-2-log-in.png" alt="Welcome screen with the Log in button marked"></td>
-    <td><img src="docs/images/login-3-account.png" alt="Tailscale login page with buttons for Google, Microsoft, GitHub, Apple and passkey"></td>
+    <td align="center"><img width="270" src="docs/images/login-1-allow.png" alt="Android connection request with OK marked"></td>
+    <td align="center"><img width="270" src="docs/images/login-2-log-in.png" alt="Welcome screen with the Log in button marked"></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><b>3.</b> Log in, for example with your Google account. Confirm that you want to add your phone if Tailscale asks.</td>
+    <td align="center"><img width="270" src="docs/images/login-3-account.png" alt="Tailscale login page with buttons for Google, Microsoft, GitHub, Apple and passkey"></td>
   </tr>
 </table>
 
@@ -49,24 +57,28 @@ Tailscale app or the Proton VPN app.
 
 <table>
   <tr>
-    <td width="33%" valign="top"><b>1.</b> Tap your picture at the top right.</td>
-    <td width="33%" valign="top"><b>2.</b> Tap <b>ProtonVPN</b>.</td>
-    <td width="33%" valign="top"><b>3.</b> Sign in with your Proton account. The app asks for your two-factor code if you use one.</td>
+    <td width="50%" valign="top"><b>1.</b> Tap your picture at the top right.</td>
+    <td width="50%" valign="top"><b>2.</b> Tap <b>ProtonVPN</b>.</td>
   </tr>
   <tr>
-    <td><img src="docs/images/proton-1-home.png" alt="Home screen with the profile picture marked"></td>
-    <td><img src="docs/images/proton-2-settings.png" alt="Settings screen with ProtonVPN marked"></td>
-    <td><img src="docs/images/proton-3-sign-in.png" alt="Proton sign-in screen with the email and password fields marked"></td>
+    <td align="center"><img width="270" src="docs/images/proton-1-home.png" alt="Home screen with the profile picture marked"></td>
+    <td align="center"><img width="270" src="docs/images/proton-2-settings.png" alt="Settings screen with ProtonVPN marked"></td>
   </tr>
   <tr>
-    <td width="33%" valign="top"><b>4.</b> Tap <b>Choose country</b>.</td>
-    <td width="33%" valign="top"><b>5.</b> Tap the name of a country. The app connects to its fastest server.</td>
-    <td width="33%" valign="top"><b>6.</b> Done! The home screen shows which country you're using.</td>
+    <td width="50%" valign="top"><b>3.</b> Sign in with your Proton account. The app asks for your two-factor code if you use one.</td>
+    <td width="50%" valign="top"><b>4.</b> Tap <b>Choose country</b>.</td>
   </tr>
   <tr>
-    <td><img src="docs/images/proton-4-choose.png" alt="ProtonVPN screen with the Choose country button marked"></td>
-    <td><img src="docs/images/proton-5-country.png" alt="Country list with the Netherlands marked"></td>
-    <td><img src="docs/images/proton-6-connected.png" alt="Home screen showing ProtonVPN, Netherlands and a Disconnect button"></td>
+    <td align="center"><img width="270" src="docs/images/proton-3-sign-in.png" alt="Proton sign-in screen with the email and password fields marked"></td>
+    <td align="center"><img width="270" src="docs/images/proton-4-choose.png" alt="ProtonVPN screen with the Choose country button marked"></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><b>5.</b> Tap the name of a country. The app connects to its fastest server.</td>
+    <td width="50%" valign="top"><b>6.</b> Done! The home screen shows which country you're using.</td>
+  </tr>
+  <tr>
+    <td align="center"><img width="270" src="docs/images/proton-5-country.png" alt="Country list with the Netherlands marked"></td>
+    <td align="center"><img width="270" src="docs/images/proton-6-connected.png" alt="Home screen showing ProtonVPN, Netherlands and a Disconnect button"></td>
   </tr>
 </table>
 
@@ -74,56 +86,8 @@ Tailscale app or the Proton VPN app.
 
 To turn Proton off, tap **Disconnect** on the home screen. Tailscale stays on.
 
-## What the buttons do
-
-### The country list
-
-<img src="docs/images/explain-country.png" width="700" alt="One country in the list. The star keeps it at the top. The play button connects to it automatically when the VPN turns on. Tapping the name connects now, to the fastest server. The arrow shows more choices. The star and play button are blue when they are turned on.">
-
-Only one country can connect automatically. Tap its play button again to turn that off.
-
-### Direct or Secure Core
-
-You see this screen when you tap the arrow next to a country. Countries without Secure
-Core go straight to the list of servers.
-
-<img src="docs/images/explain-routes.png" width="700" alt="Direct is the normal and fastest choice. Via Iceland, Via Sweden and Via Switzerland are Secure Core: your traffic goes through an extra country first, which hides you better but is slower. The arrow lets you pick a server yourself.">
-
-It works the same way here: tap a name to connect, or tap the play button to connect that
-way automatically. In the list of servers, the **load** shows how busy a server is. Lower
-is better.
-
-### The ProtonVPN screen
-
-<table>
-  <tr>
-    <td width="45%"><img src="docs/images/explain-settings.png" alt="The ProtonVPN screen with numbers next to the buttons and settings"></td>
-    <td valign="top">
-      <p><b>1. Ping server</b><br>Tests how quickly the server answers.</p>
-      <p><b>2. Fastest in country</b><br>Switches to the fastest server in the same country.</p>
-      <p><b>3. Fastest overall</b><br>Switches to the fastest server in any country.</p>
-      <p><b>4. Disconnect</b><br>Turns Proton off. Tailscale stays on.</p>
-      <p><b>5. Auto-connect on start</b><br>The country you chose with the play button.</p>
-      <p><b>6. VPN Accelerator</b><br>Can make faraway or busy servers faster. You can leave it on. A change works from the next time you connect.</p>
-      <p><b>7. Custom DNS</b><br>For advanced users. You can leave it empty.</p>
-    </td>
-  </tr>
-</table>
-
-### On/off button in your quick settings
-
-<table>
-  <tr>
-    <td width="36%"><img src="docs/images/explain-quick-button.png" alt="Android quick settings with the Exit node button and the pencil marked"></td>
-    <td valign="top">
-      <p>Turn Proton on and off without opening the app.</p>
-      <p><b>1.</b> Swipe down twice from the top of your screen.</p>
-      <p><b>2.</b> Tap the pencil.</p>
-      <p><b>3.</b> Drag <b>Exit node</b> to your buttons.</p>
-      <p>It connects to the country with the blue play button, or to the fastest server if you didn't choose one. This screen looks different on some phones.</p>
-    </td>
-  </tr>
-</table>
+The [button guide](docs/guide.md) explains the rest: starting Proton automatically, Secure
+Core, and an on/off button in your quick settings.
 
 ## Questions
 
