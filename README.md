@@ -21,7 +21,10 @@ account**. Which countries you can use depends on your Proton plan. You don't ne
 Tailscale app or the Proton VPN app.
 
 1. On your phone, open the [download page](https://github.com/Ruben-Hav/Protonscale/releases/latest). Under **Assets**, tap
-   the file that ends in `.apk`.
+   the file that ends in `.apk`. You don't need the *Source code* files.
+
+   <img src="docs/images/install-download.png" width="380" alt="The files on the download page. The file that ends in .apk is marked, with two source code files below it.">
+
 2. Open the file when it has downloaded. Android may warn you or ask for permission,
    because the app doesn't come from the Play Store. Only allow it if you downloaded
    the file from this page.
