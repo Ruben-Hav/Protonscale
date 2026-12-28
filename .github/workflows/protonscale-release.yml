@@ -113,7 +113,12 @@ jobs:
           tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           signer=$("$tools/apksigner" verify --print-certs "$APK" | sed -n 's/^.*certificate SHA-256 digest: //p' | sort -u)
           [ "$signer" = "$SIGNER" ] || { echo "::error::Signed with the wrong key: $signer"; exit 1; }
-          "$tools/aapt2" dump badging "$APK" | grep "^package: name='com.tailscale.ipn.debug' versionCode='$CODE' "
+          "$tools/aapt2" dump badging "$APK" > "$RUNNER_TEMP/badging"
+          grep "^package: name='com.tailscale.ipn.debug' versionCode='$CODE' " "$RUNNER_TEMP/badging"
+          if grep '^application-debuggable' "$RUNNER_TEMP/badging"; then
+            echo "::error::Debuggable build: other apps could start Tailscale's test login"
+            exit 1
+          fi
           "$tools/zipalign" -c -P 16 4 "$APK"
           sha256sum "$APK" | tee "$RUNNER_TEMP/sha256"
 

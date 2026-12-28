@@ -6,10 +6,12 @@ the VM headless and retain the existing `.android-docker/debug.keystore` when
 installing updates with `adb install -r`. The older account-setup integration
 suites are unsuitable for this workflow because they replace app data.
 
-Build in the existing Android build environment:
+Build in the existing Android build environment. `profile.ps1` reads the profiles
+with `run-as`, which needs a debuggable build. Don't share that build or keep it on
+your phone: other apps can start Tailscale's test login in it.
 
 ```sh
-PROTON_EXTRA_TAGS=protonprofile bash scripts/build-proton.sh
+PROTONSCALE_DEBUGGABLE=true PROTON_EXTRA_TAGS=protonprofile bash scripts/build-proton.sh
 bash integration/proton-diagnostics/build.sh
 ```
 

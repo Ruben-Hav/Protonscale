@@ -56,6 +56,7 @@ $androidDocker = Join-Path $Android ".android-docker"
 New-Item -ItemType Directory -Force -Path $androidDocker | Out-Null
 
 docker run --rm `
+    -e PROTONSCALE_DEBUGGABLE `
     -v "${Android}:/build/tailscale-android" `
     -v "${androidDocker}:/root/.android" `
     -v "ts_android_gocache:/build/.cache" `

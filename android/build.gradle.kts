@@ -24,7 +24,7 @@ android {
     targetSdk = providers.gradleProperty("androidApiLevel").get().toInt()
 
     // Release builds take the number from the Git tag; see protonscale-release.yml.
-    versionCode = providers.environmentVariable("PROTONSCALE_VERSION_CODE").orNull?.toInt() ?: 627
+    versionCode = providers.environmentVariable("PROTONSCALE_VERSION_CODE").orNull?.toInt() ?: 628
     versionName = getVersionProperty("VERSION_LONG")
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -51,7 +51,11 @@ android {
   namespace = "com.tailscale.ipn"
 
   buildTypes {
+    // Protonscale ships this build type, to keep its app ID and signing key.
     debug {
+      // In a debuggable build any app on the phone can start Tailscale's test login (see
+      // IPNReceiver), and ADB can read the app's data. Only turn it on for diagnostics.
+      isDebuggable = providers.environmentVariable("PROTONSCALE_DEBUGGABLE").orNull == "true"
       manifestPlaceholders["leanbackRequired"] = isTV()
       applicationIdSuffix = ".debug"
       signingConfig =
