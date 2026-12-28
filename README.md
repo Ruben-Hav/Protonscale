@@ -84,6 +84,13 @@ for Android it is based on.
 stored. The app keeps the resulting session on your phone, in Android's encrypted
 storage. Protonscale has no servers of its own.
 
+## Problems and ideas
+
+Open an [issue](https://github.com/Ruben-Hav/Protonscale/issues), and leave out
+private details such as email addresses, device names and logins. Please don't contact
+Tailscale or Proton about Protonscale, even though the app's *Bug report* screen still
+links to Tailscale's support.
+
 ## Build it yourself
 
 You only need this if you want to change the app, or don't want to use a ready-made
@@ -131,7 +138,7 @@ ANDROID_SERIAL=emulator-5554 bash scripts/test-proton-accelerator.sh
   [tailscale-android](https://github.com/tailscale/tailscale-android), which is
   available under the [BSD 3-Clause license](LICENSE).
 - It uses Proton's [go-vpn-lib](https://github.com/ProtonVPN/go-vpn-lib), which is
-  licensed under GPL-3.0. That license therefore also applies to the built app, so
+  licensed under [GPL-3.0](LICENSES/GPL-3.0.txt). That license therefore also applies to the built app, so
   if you share your own build, you have to make its source code available. The source
   of each release is under **Assets** on the Releases page.
 
